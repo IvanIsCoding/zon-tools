@@ -1,0 +1,183 @@
+package astjson
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+	"github.com/itchyny/gojq"
+)
+
+// Query is a compiled read-only selection over zon2json's typed node tree.
+type Query struct {
+	steps []selection
+}
+
+type operation int
+
+const (
+	fieldLookup operation = iota
+	elementLookup
+	iterate
+)
+
+type selection struct {
+	op    operation
+	name  string
+	index uint64
+}
+
+// CompileQuery accepts identity, static field and array access, iteration and pipes.
+func CompileQuery(filter string) (*Query, error) {
+	ast, err := gojq.Parse(filter)
+	if err != nil {
+		return nil, fmt.Errorf("invalid filter syntax: %w", err)
+	}
+	q := new(Query)
+	if err := q.compile(ast); err != nil {
+		return nil, err
+	}
+	return q, nil
+}
+
+func hasDeclarations(ast *gojq.Query) bool {
+	return ast.Meta != nil || len(ast.Imports) != 0 || len(ast.FuncDefs) != 0 || len(ast.Patterns) != 0
+}
+
+func (q *Query) compile(ast *gojq.Query) error {
+	if hasDeclarations(ast) {
+		return fmt.Errorf("unsupported filter: declarations and bindings")
+	}
+	t := ast.Term
+	if t == nil {
+		if ast.Op != gojq.OpPipe || ast.Left == nil || ast.Right == nil {
+			return fmt.Errorf("unsupported filter: %s", ast)
+		}
+		if err := q.compile(ast.Left); err != nil {
+			return err
+		}
+		return q.compile(ast.Right)
+	}
+	switch t.Type {
+	case gojq.TermTypeIdentity:
+	case gojq.TermTypeIndex:
+		if err := q.addIndex(t.Index); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported filter: %s", t)
+	}
+	for _, suffix := range t.SuffixList {
+		switch {
+		case suffix.Iter:
+			q.steps = append(q.steps, selection{op: iterate})
+		case suffix.Index != nil:
+			if err := q.addIndex(suffix.Index); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("unsupported filter suffix: %s", suffix)
+		}
+	}
+	return nil
+}
+
+func (q *Query) addIndex(idx *gojq.Index) error {
+	step := selection{op: fieldLookup}
+	switch {
+	case idx.Name != "":
+		step.name = idx.Name
+	case idx.Str != nil && idx.Str.Queries == nil:
+		step.name = idx.Str.Str
+	case !idx.IsSlice && idx.Start != nil && !hasDeclarations(idx.Start) && idx.Start.Term != nil && len(idx.Start.Term.SuffixList) == 0:
+		t := idx.Start.Term
+		switch {
+		case t.Type == gojq.TermTypeString && t.Str.Queries == nil:
+			step.name = t.Str.Str
+		case t.Type == gojq.TermTypeNumber && t.Number != "" && strings.Trim(t.Number, "0123456789") == "":
+			// ParseUint saturates on overflow. Such an index misses every Go slice.
+			step.op = elementLookup
+			step.index, _ = strconv.ParseUint(t.Number, 10, 64)
+		default:
+			return fmt.Errorf("unsupported filter index: %s", idx)
+		}
+	default:
+		return fmt.Errorf("unsupported filter index: %s", idx)
+	}
+	q.steps = append(q.steps, step)
+	return nil
+}
+
+// Select returns one complete typed AST JSON document per match in source order.
+// A failed selection returns no results, including when an earlier item matched.
+func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
+	current := []node{encode(v)}
+	for _, step := range q.steps {
+		var next []node
+		for _, n := range current {
+			var err error
+			next, err = step.apply(n, next)
+			if err != nil {
+				return nil, err
+			}
+		}
+		current = next
+	}
+	out := make([]json.RawMessage, len(current))
+	for i, n := range current {
+		data, err := json.Marshal(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = data
+	}
+	return out, nil
+}
+
+func (s selection) apply(n node, out []node) ([]node, error) {
+	missing := node{Kind: zon.Null}
+	switch s.op {
+	case fieldLookup:
+		switch n.Kind {
+		case zon.Object:
+			for _, f := range n.Value.([]field) {
+				// A literal jq string can only match a UTF-8 name. The
+				// codec represents every such name as a plain string.
+				if name, ok := f.Name.(string); ok && name == s.name {
+					return append(out, f.Value), nil
+				}
+			}
+		case zon.Empty, zon.Null:
+		default:
+			return nil, fmt.Errorf("cannot read field %q from %s", s.name, n.Kind)
+		}
+	case elementLookup:
+		switch n.Kind {
+		case zon.Array:
+			items := n.Value.([]node)
+			if s.index < uint64(len(items)) {
+				return append(out, items[s.index]), nil
+			}
+		case zon.Empty, zon.Null:
+		default:
+			return nil, fmt.Errorf("cannot read index %d from %s", s.index, n.Kind)
+		}
+	case iterate:
+		switch n.Kind {
+		case zon.Array:
+			return append(out, n.Value.([]node)...), nil
+		case zon.Object:
+			for _, f := range n.Value.([]field) {
+				out = append(out, f.Value)
+			}
+			return out, nil
+		case zon.Empty:
+			return out, nil
+		default:
+			return nil, fmt.Errorf("cannot iterate over %s", n.Kind)
+		}
+	}
+	return append(out, missing), nil
+}

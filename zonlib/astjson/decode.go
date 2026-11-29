@@ -116,3 +116,16 @@ func decode(raw any, path string, depth int) (zon.Value, error) {
 	}
 	return v, nil
 }
+
+// Render produces validated, comment-free ZON from one typed AST JSON document.
+func Render(src []byte) ([]byte, error) {
+	v, err := Unmarshal(src)
+	if err != nil {
+		return nil, err
+	}
+	out := []byte(zon.Format(v))
+	if _, err := zon.Parse(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

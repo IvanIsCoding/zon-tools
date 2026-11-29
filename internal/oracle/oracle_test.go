@@ -127,14 +127,7 @@ func visit(t *testing.T, v zon.Value, out *[]event) {
 	case zon.Enum, zon.String:
 		e.Data = v.Text
 	case zon.Float:
-		e.Data = v.Text
-		if !slices.Contains([]string{"nan", "inf", "-inf"}, v.Text) {
-			n, err := strconv.ParseFloat(v.Text, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.Data = strconv.FormatUint(math.Float64bits(n), 16)
-		}
+		e.Data = parseZonFloatBits(t, v.Text)
 	}
 	*out = append(*out, e)
 	for _, item := range v.Elements {
@@ -246,6 +239,23 @@ func TestZigImportOracle(t *testing.T) {
 	}
 }
 
+func parseZonFloatBits(t *testing.T, text string) string {
+	t.Helper()
+	if slices.Contains([]string{"nan", "inf", "-inf"}, text) {
+		return text
+	}
+	// Zig allows hex floats without an explicit p exponent (e.g. 0x1.0); Go requires p0.
+	goText := text
+	if strings.HasPrefix(strings.TrimPrefix(text, "-"), "0x") && !strings.ContainsAny(text, "pP") {
+		goText += "p0"
+	}
+	n, err := strconv.ParseFloat(goText, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strconv.FormatUint(math.Float64bits(n), 16)
+}
+
 func encodeBytesJSON(s string) any {
 	if utf8.ValidString(s) {
 		return s
@@ -266,15 +276,7 @@ func encodeForImportOracle(t *testing.T, v zon.Value) any {
 		// Zig `@import` evaluates character literals as `comptime_int`.
 		return map[string]any{"kind": "integer", "value": strconv.Itoa(int(v.Char))}
 	case zon.Float:
-		val := v.Text
-		if !slices.Contains([]string{"nan", "inf", "-inf"}, v.Text) {
-			n, err := strconv.ParseFloat(v.Text, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			val = strconv.FormatUint(math.Float64bits(n), 16)
-		}
-		return map[string]any{"kind": "float", "value": val}
+		return map[string]any{"kind": "float", "value": parseZonFloatBits(t, v.Text)}
 	case zon.String, zon.Enum:
 		return map[string]any{"kind": string(v.Kind), "value": encodeBytesJSON(v.Text)}
 	case zon.Array:

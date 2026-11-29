@@ -1,0 +1,7 @@
+.{
+    .true = .true,
+    .false = .false,
+    .null = .null,
+    .undefined = .undefined,
+    .@"if" = 1,
+}

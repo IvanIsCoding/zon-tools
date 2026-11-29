@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 )
 
 // Unmarshal decodes one complete typed AST JSON document.

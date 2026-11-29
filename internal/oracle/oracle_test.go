@@ -18,8 +18,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/IvanIsCoding/zon2json-go/internal/testcorpus"
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	"github.com/IvanIsCoding/zon-tools/internal/testcorpus"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/google/go-cmp/cmp"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"

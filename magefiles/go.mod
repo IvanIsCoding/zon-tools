@@ -1,4 +1,4 @@
-module github.com/IvanIsCoding/zon2json-go/magefiles
+module github.com/IvanIsCoding/zon-tools/magefiles
 
 go 1.26.0
 

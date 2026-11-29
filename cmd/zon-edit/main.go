@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/IvanIsCoding/zon2json-go/internal/edit"
+	"github.com/IvanIsCoding/zon-tools/internal/edit"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }

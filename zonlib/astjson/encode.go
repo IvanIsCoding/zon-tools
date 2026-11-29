@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 )
 
 // Marshal encodes a parsed ZON value as typed JSON.

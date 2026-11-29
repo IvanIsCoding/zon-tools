@@ -4,9 +4,9 @@ import (
 	"io"
 	"os"
 
-	"github.com/IvanIsCoding/zon2json-go/internal/convert"
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
-	"github.com/IvanIsCoding/zon2json-go/zonlib/astjson"
+	"github.com/IvanIsCoding/zon-tools/internal/convert"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }

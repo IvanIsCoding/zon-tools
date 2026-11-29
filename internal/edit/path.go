@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 )
 
 type step struct {

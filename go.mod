@@ -1,4 +1,4 @@
-module github.com/IvanIsCoding/zon2json-go
+module github.com/IvanIsCoding/zon-tools
 
 go 1.22
 

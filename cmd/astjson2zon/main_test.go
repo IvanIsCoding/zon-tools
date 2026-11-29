@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IvanIsCoding/zon2json-go/internal/testcorpus"
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
-	"github.com/IvanIsCoding/zon2json-go/zonlib/astjson"
+	"github.com/IvanIsCoding/zon-tools/internal/testcorpus"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 )
 
 func TestCorpus(t *testing.T) {

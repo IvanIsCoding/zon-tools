@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 )
 
 func splice(s string, start, end int, insert string) string { return s[:start] + insert + s[end:] }

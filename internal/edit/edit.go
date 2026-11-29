@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
-	"github.com/IvanIsCoding/zon2json-go/zonlib/astjson"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 	jsonpatch "github.com/evanphx/json-patch/v5"
 )
 

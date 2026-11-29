@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/IvanIsCoding/zon2json-go/internal/testcorpus"
-	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
+	"github.com/IvanIsCoding/zon-tools/internal/testcorpus"
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 )
 
 func parse(t *testing.T, src string) zon.Value {

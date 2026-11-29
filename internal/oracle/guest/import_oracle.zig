@@ -1,5 +1,6 @@
-// Language-level ZON oracle using `@import("*.zon")` instead of `std.zig.Zoir`.
-// Expects a generated `fixtures.zig` in the same directory calling `emit` per fixture.
+//! Language-level ZON oracle using `@import("*.zon")` instead of `std.zig.Zoir`.
+//! Expects a generated `fixtures.zig` in the same directory calling `emit` per fixture.
+
 const std = @import("std");
 const fixtures = @import("fixtures.zig");
 
@@ -14,9 +15,17 @@ pub fn main(init: std.process.Init) !void {
     try stdout.interface.flush();
 }
 
+/// Emits one named fixture as a typed JSON node.
 pub fn emit(jw: *std.json.Stringify, name: []const u8, comptime value: anytype) !void {
     try jw.objectField(name);
     try writeValue(jw, value);
+}
+
+fn writeKindHeader(jw: *std.json.Stringify, kind: []const u8) !void {
+    try jw.beginObject();
+    try jw.objectField("kind");
+    try jw.write(kind);
+    try jw.objectField("value");
 }
 
 fn writeBytes(jw: *std.json.Stringify, bytes: []const u8) !void {
@@ -33,11 +42,14 @@ fn writeBytes(jw: *std.json.Stringify, bytes: []const u8) !void {
 }
 
 fn writeKindValue(jw: *std.json.Stringify, kind: []const u8, value: anytype) !void {
-    try jw.beginObject();
-    try jw.objectField("kind");
-    try jw.write(kind);
-    try jw.objectField("value");
+    try writeKindHeader(jw, kind);
     try jw.write(value);
+    try jw.endObject();
+}
+
+fn writeKindBytes(jw: *std.json.Stringify, kind: []const u8, bytes: []const u8) !void {
+    try writeKindHeader(jw, kind);
+    try writeBytes(jw, bytes);
     try jw.endObject();
 }
 
@@ -63,24 +75,12 @@ fn writeValue(jw: *std.json.Stringify, comptime value: anytype) !void {
         .bool => try writeKindValue(jw, "bool", value),
         .comptime_int => try writeKindValue(jw, "integer", std.fmt.comptimePrint("{d}", .{value})),
         .comptime_float, .float => try writeFloat(jw, @as(f64, value)),
-        .enum_literal => {
-            try jw.beginObject();
-            try jw.objectField("kind");
-            try jw.write("enum");
-            try jw.objectField("value");
-            try writeBytes(jw, @tagName(value));
-            try jw.endObject();
-        },
+        .enum_literal => try writeKindBytes(jw, "enum", @tagName(value)),
         .pointer => |ptr| {
             // String literals have type `*const [N:0]u8`.
             const child = @typeInfo(ptr.child);
             if (ptr.size == .one and child == .array and child.array.child == u8) {
-                try jw.beginObject();
-                try jw.objectField("kind");
-                try jw.write("string");
-                try jw.objectField("value");
-                try writeBytes(jw, value[0..]);
-                try jw.endObject();
+                try writeKindBytes(jw, "string", value[0..]);
             } else {
                 @compileError("unsupported pointer type in ZON import: " ++ @typeName(T));
             }
@@ -90,10 +90,7 @@ fn writeValue(jw: *std.json.Stringify, comptime value: anytype) !void {
                 try writeKindValue(jw, "empty", null);
                 return;
             }
-            try jw.beginObject();
-            try jw.objectField("kind");
-            try jw.write("array");
-            try jw.objectField("value");
+            try writeKindHeader(jw, "array");
             try jw.beginArray();
             inline for (value) |elem| {
                 try writeValue(jw, elem);
@@ -107,10 +104,7 @@ fn writeValue(jw: *std.json.Stringify, comptime value: anytype) !void {
                 return;
             }
             if (s.is_tuple) {
-                try jw.beginObject();
-                try jw.objectField("kind");
-                try jw.write("array");
-                try jw.objectField("value");
+                try writeKindHeader(jw, "array");
                 try jw.beginArray();
                 inline for (s.field_names) |field_name| {
                     try writeValue(jw, @field(value, field_name));
@@ -118,10 +112,7 @@ fn writeValue(jw: *std.json.Stringify, comptime value: anytype) !void {
                 try jw.endArray();
                 try jw.endObject();
             } else {
-                try jw.beginObject();
-                try jw.objectField("kind");
-                try jw.write("object");
-                try jw.objectField("value");
+                try writeKindHeader(jw, "object");
                 try jw.beginArray();
                 inline for (s.field_names) |field_name| {
                     try jw.beginObject();

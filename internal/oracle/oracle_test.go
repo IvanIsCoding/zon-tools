@@ -20,6 +20,7 @@ import (
 
 	"github.com/IvanIsCoding/zon-tools/internal/testcorpus"
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+	"github.com/IvanIsCoding/zon-tools/zonlib/edit"
 	"github.com/google/go-cmp/cmp"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -53,10 +54,17 @@ func buildGuest(t *testing.T) []byte {
 	return wasm
 }
 
-func TestZigOracle(t *testing.T) {
+type zigOracle struct {
+	rt     wazero.Runtime
+	mod    wazero.CompiledModule
+	events *[]event
+}
+
+func newZigOracle(t *testing.T) *zigOracle {
+	t.Helper()
 	ctx := context.Background()
 	rt := wazero.NewRuntime(ctx)
-	defer rt.Close(ctx)
+	t.Cleanup(func() { _ = rt.Close(ctx) })
 	var events []event
 	record := func(_ context.Context, m api.Module, kp, kl, dp, dl uint32) {
 		kind, ok := m.Memory().Read(kp, kl)
@@ -81,37 +89,135 @@ func TestZigOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &zigOracle{rt: rt, mod: mod, events: &events}
+}
+
+func (o *zigOracle) inspect(t *testing.T, src []byte) (uint64, []event) {
+	t.Helper()
+	ctx := context.Background()
+	*o.events = nil
+	m, err := o.rt.InstantiateModule(ctx, o.mod, wazero.NewModuleConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close(ctx)
+	size := uint64(len(src))
+	ptr, err := m.ExportedFunction("input").Call(ctx, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Memory().Write(uint32(ptr[0]), src) {
+		t.Fatal("invalid guest input range")
+	}
+	result, err := m.ExportedFunction("inspect").Call(ctx, ptr[0], size)
+	if err != nil {
+		t.Fatalf("Zig guest trapped: %v", err)
+	}
+	return result[0], slices.Clone(*o.events)
+}
+
+func TestZigOracle(t *testing.T) {
+	oracle := newZigOracle(t)
 	testcorpus.Run(t, "../../testdata", func(t *testing.T, src []byte, valid bool) {
-		events = nil
-		m, err := rt.InstantiateModule(ctx, mod, wazero.NewModuleConfig())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer m.Close(ctx)
-		size := uint64(len(src))
-		ptr, err := m.ExportedFunction("input").Call(ctx, size)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !m.Memory().Write(uint32(ptr[0]), src) {
-			t.Fatal("invalid guest input range")
-		}
-		result, err := m.ExportedFunction("inspect").Call(ctx, ptr[0], size)
-		if err != nil {
-			t.Fatalf("Zig guest trapped: %v", err)
-		}
+		status, zigEvents := oracle.inspect(t, src)
 		value, err := zon.Parse(src)
-		if result[0] > 1 || (result[0] == 1) != valid || (err == nil) != valid {
-			t.Fatalf("want valid=%t, Zig status=%d, Go error=%v", valid, result[0], err)
+		if status > 1 || (status == 1) != valid || (err == nil) != valid {
+			t.Fatalf("want valid=%t, Zig status=%d, Go error=%v", valid, status, err)
 		}
 		if valid {
 			var goEvents []event
 			visit(t, value, &goEvents)
-			if diff := cmp.Diff(events, goEvents); diff != "" {
+			if diff := cmp.Diff(zigEvents, goEvents); diff != "" {
 				t.Fatalf("decoded values (-Zig +Go):\n%s", diff)
 			}
 		}
 	})
+}
+
+// TestZigEditOracle verifies that zonlib/edit outputs on real manifests and
+// tricky comment/formatting cases are accepted by Zig 0.17.1 and decode to the
+// exact same values as Go.
+func TestZigEditOracle(t *testing.T) {
+	oracle := newZigOracle(t)
+
+	readFile := func(rel string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("../../testdata", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	cases := []struct {
+		name string
+		src  []byte
+		args []string
+	}{
+		{
+			name: "toolbox bump version, dep url/hash, paths",
+			src:  readFile("valid/manifests/toolbox/build.zig.zon"),
+			args: []string{
+				"set", ".version", `"1.3.0"`,
+				"--then", "set", `.dependencies.@"wire-format".url`, `"https://example.org/codec/v1.tar.gz"`,
+				"--then", "set", `.dependencies.@"wire-format".hash`, `"codec-1.0.0-new"`,
+				"--then", "remove", `.dependencies.@"wire-format".lazy`,
+				"--then", "add", ".paths", `"docs"`,
+				"--then", "remove", ".paths", `"LICENSE"`,
+			},
+		},
+		{
+			name: "workbench replace local dep with remote and add new dep",
+			src:  readFile("valid/manifests/workbench/build.zig.zon"),
+			args: []string{
+				"remove", ".dependencies.core_bridge.path",
+				"--then", "set", ".dependencies.core_bridge.url", `"https://example.org/core.tar.gz"`,
+				"--then", "set", ".dependencies.core_bridge.hash", `"core-0.1.0-abc"`,
+				"--then", "set", ".dependencies.zlog", `.{ .url = "https://example.org/zlog.tar.gz", .lazy = true }`,
+				"--then", "remove", `.dependencies.@"spectral-data"`,
+			},
+		},
+		{
+			name: "codec populate empty dependencies and edit enum/hex",
+			src:  readFile("valid/manifests/codec/build.zig.zon"),
+			args: []string{
+				"set", ".dependencies.util", `.{ .path = "../util" }`,
+				"--then", "set", ".name", ".codec_v2",
+				"--then", "set", ".fingerprint", "0x1234abcd",
+			},
+		},
+		{
+			name: "drain array to empty and repopulate",
+			src:  []byte(".{ .xs = .{ 1, 2, 1 } }\n"),
+			args: []string{
+				"remove", ".xs", "1",
+				"--then", "remove", ".xs", "2",
+				"--then", "add", ".xs", "99",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			edited, err := edit.Apply(tc.src, tc.args)
+			if err != nil {
+				t.Fatalf("edit.Apply: %v", err)
+			}
+			status, zigEvents := oracle.inspect(t, edited)
+			if status != 1 {
+				t.Fatalf("Zig rejected edited document (status=%d):\n%s", status, edited)
+			}
+			value, err := zon.Parse(edited)
+			if err != nil {
+				t.Fatalf("zon.Parse edited document: %v\n%s", err, edited)
+			}
+			var goEvents []event
+			visit(t, value, &goEvents)
+			if diff := cmp.Diff(zigEvents, goEvents); diff != "" {
+				t.Fatalf("edited document mismatch (-Zig +Go):\n%s\ndocument:\n%s", diff, edited)
+			}
+		})
+	}
 }
 
 func visit(t *testing.T, v zon.Value, out *[]event) {

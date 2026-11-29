@@ -1,6 +1,9 @@
 package edit
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestEdits(t *testing.T) {
 	for _, tc := range []struct {
@@ -24,12 +27,48 @@ func TestEdits(t *testing.T) {
 		{"array remove all", ".{.xs=.{1,1}}", ".{.xs=.{}}", []string{"remove", ".xs", "1"}},
 		{"missing remove", ".{}", ".{}", []string{"remove", ".missing"}},
 		{"duplicate add", ".{.xs=.{0x01}}", ".{.xs=.{0x01}}", []string{"add", ".xs", "1"}},
+		{"multiline replacement", ".{.a=1}", `.{.a="one\x0atwo"}`, []string{"set", ".a", `\\one
+\\two`}},
 		{"multiline item", ".{.xs=.{\n  \\\\line\n}}", ".{.xs=.{\n  \\\\line\n  , 2\n}}", []string{"add", ".xs", "2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := Apply([]byte(tc.src), tc.args)
 			if err != nil || string(out) != tc.want {
 				t.Fatalf("got %q, %v; want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRejectedInputs(t *testing.T) {
+	const manifest = ".{\r\n  .version = 0x01, // keep spelling\r\n  .paths = .{ \"src\" },\r\n}"
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		diagnostic string
+	}{
+		{"unknown verb", []string{"rename", ".version"}, "rename .version: unknown verb"},
+		{"missing value", []string{"set", ".version"}, "set .version: unexpected argument count"},
+		{"empty path", []string{"remove", ""}, "empty path"},
+		{"malformed path", []string{"remove", ".paths[-1]"}, "invalid path"},
+		{"invalid quoted identifier", []string{"remove", `.@"\q"`}, "invalid escape"},
+		{"overflowing index", []string{"remove", ".paths[18446744073709551616]"}, "out of range"},
+		{"past last element", []string{"remove", ".paths[1]"}, "array index 1 out of range"},
+		{"field on scalar", []string{"set", ".version.major", "2"}, "expected object, found integer"},
+		{"invalid literal", []string{"set", ".version", `"unterminated`}, "set .version: zon:"},
+		{"add to scalar", []string{"add", ".version", "2"}, "add .version: expected array"},
+		{"remove value from scalar", []string{"remove", ".version", "1"}, "remove .version: expected array"},
+		{"incomplete batch", []string{"set", ".version", "2", "--then"}, "expected VERB PATH"},
+		{"invalid second edit", []string{"set", ".version", "2", "--then", "remove", ".paths[1]"}, "remove .paths[1]: array index 1 out of range"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte(manifest)
+			out, err := Apply(src, tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("got error %v, want diagnostic containing %q", err, tc.diagnostic)
+			}
+			if out != nil || string(src) != manifest {
+				t.Fatalf("failed edit returned %q and left source %q", out, src)
 			}
 		})
 	}

@@ -1,5 +1,7 @@
 package zonlib
 
+//go:generate go run ../grammar/gen.go
+
 import (
 	"bytes"
 	"errors"

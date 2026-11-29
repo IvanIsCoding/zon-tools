@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,8 @@ const (
 	fieldLookup operation = iota
 	elementLookup
 	iterate
+	keysSorted
+	keysUnsorted
 )
 
 type selection struct {
@@ -30,7 +33,8 @@ type selection struct {
 	index uint64
 }
 
-// CompileQuery accepts identity, static field and array access, iteration and pipes.
+// CompileQuery accepts identity, static field and array access, iteration,
+// keys, keys_unsorted, and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -66,6 +70,18 @@ func (q *Query) compile(ast *gojq.Query) error {
 	case gojq.TermTypeIndex:
 		if err := q.addIndex(t.Index); err != nil {
 			return err
+		}
+	case gojq.TermTypeFunc:
+		if len(t.Func.Args) != 0 {
+			return fmt.Errorf("unsupported filter: %s", t)
+		}
+		switch t.Func.Name {
+		case "keys":
+			q.steps = append(q.steps, selection{op: keysSorted})
+		case "keys_unsorted":
+			q.steps = append(q.steps, selection{op: keysUnsorted})
+		default:
+			return fmt.Errorf("unsupported filter: %s", t)
 		}
 	default:
 		return fmt.Errorf("unsupported filter: %s", t)
@@ -183,6 +199,39 @@ func (s selection) apply(n node, out []node) ([]node, error) {
 		default:
 			return nil, fmt.Errorf("cannot iterate over %s", n.Kind)
 		}
+	case keysSorted, keysUnsorted:
+		switch n.Kind {
+		case zon.Empty:
+			return append(out, node{Kind: zon.Empty}), nil
+		case zon.Array:
+			elems := n.Value.([]node)
+			items := make([]node, len(elems))
+			for i := range elems {
+				items[i] = node{Kind: zon.Integer, Value: strconv.Itoa(i)}
+			}
+			return append(out, node{Kind: zon.Array, Value: items}), nil
+		case zon.Object:
+			fields := n.Value.([]field)
+			items := make([]node, len(fields))
+			for i, f := range fields {
+				items[i] = node{Kind: zon.String, Value: f.Name}
+			}
+			if s.op == keysSorted {
+				slices.SortFunc(items, func(a, b node) int {
+					return strings.Compare(nodeBytes(a.Value), nodeBytes(b.Value))
+				})
+			}
+			return append(out, node{Kind: zon.Array, Value: items}), nil
+		default:
+			return nil, fmt.Errorf("cannot get keys of %s", n.Kind)
+		}
 	}
 	return append(out, missing), nil
+}
+
+func nodeBytes(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return string(v.(base64Bytes).Base64)
 }

@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/IvanIsCoding/zon-tools/internal/testcorpus"
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
+	"github.com/IvanIsCoding/zon-tools/zonlib/edit"
 )
 
 func invoke(args []string, src string) (int, string, string) {
@@ -153,6 +155,9 @@ func TestCLI(t *testing.T) {
 		{"missing filter", nil, 2},
 		{"extra args", []string{".", "a", "b"}, 2},
 		{"missing file", []string{".", "absent.zon"}, 1},
+		{"unknown format", []string{"--format=yaml", "."}, 2},
+		{"format conflicts with json", []string{"--format=plain", "--json", "."}, 2},
+		{"format conflicts with raw", []string{"--format=plain", "-r", "."}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, diag := invoke(tc.args, "")
@@ -160,5 +165,70 @@ func TestCLI(t *testing.T) {
 				t.Fatalf("code=%d (want %d) out=%q diag=%q", code, tc.wantCode, out, diag)
 			}
 		})
+	}
+}
+
+func TestFormatsAndKeys(t *testing.T) {
+	const file = "../../testdata/valid/manifests/toolbox/build.zig.zon"
+	for _, tc := range []struct {
+		name string
+		args []string
+		src  string
+		want string
+	}{
+		{"plain enum", []string{"--format=plain", ".name", file}, "", "toolbox\n"},
+		{"plain quoted enum", []string{"--format=plain", "."}, `.@"wire-format"`, "wire-format\n"},
+		{"plain string and scalar", []string{"--format=plain", ".[]"}, `.{ "1.2.0", .toolbox, 42 }`, "1.2.0\ntoolbox\n42\n"},
+		{"format zon explicit", []string{"--format=zon", ".name", file}, "", ".toolbox\n"},
+		{"format json explicit", []string{"--format=json", ".name", file}, "", `{"kind":"enum","value":"toolbox"}` + "\n"},
+		{"format raw explicit", []string{"--format=raw", ".version", file}, "", "1.2.0\n"},
+		{"keys_unsorted", []string{"-r", ".dependencies | keys_unsorted[]", file}, "", "wire-format\nassets\n"},
+		{"keys sorted", []string{"-r", ".dependencies | keys[]", file}, "", "assets\nwire-format\n"},
+		{"ident keys", []string{"--format=ident", ".dependencies | keys_unsorted[]", file}, "", "@\"wire-format\"\nassets\n"},
+		{"ident keyword enum", []string{"--format=ident", "."}, `.@"if"`, "@\"if\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, diag := invoke(tc.args, tc.src)
+			if code != 0 || out != tc.want {
+				t.Fatalf("got code=%d out=%q diag=%q, want %q", code, out, diag, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, src string
+	}{
+		{"ident scalar", "42"},
+		{"ident empty string", `""`},
+		{"ident nul string", `"\x00"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, diag := invoke([]string{"--format=ident", "."}, tc.src)
+			if code != 1 || out != "" || !strings.Contains(diag, "ZON identifier") {
+				t.Fatalf("got code=%d out=%q diag=%q", code, out, diag)
+			}
+		})
+	}
+}
+
+func TestZonqIdentDrivesZonEdit(t *testing.T) {
+	src, err := os.ReadFile("../../testdata/valid/manifests/toolbox/build.zig.zon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, diag := invoke([]string{"--format=ident", ".dependencies | keys_unsorted[]"}, string(src))
+	if code != 0 {
+		t.Fatalf("zonq failed: %d %s", code, diag)
+	}
+	edited := src
+	for _, dep := range strings.Fields(out) {
+		edited, err = edit.Apply(edited, []string{"set", ".dependencies." + dep + ".lazy", "true"})
+		if err != nil {
+			t.Fatalf("edit %s: %v", dep, err)
+		}
+	}
+	code, lazyOut, diag := invoke([]string{".dependencies[] | .lazy"}, string(edited))
+	if code != 0 || lazyOut != "true\ntrue\n" {
+		t.Fatalf("after edit: code=%d out=%q diag=%q", code, lazyOut, diag)
 	}
 }

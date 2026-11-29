@@ -64,4 +64,74 @@ func TestQueryErrors(t *testing.T) {
 	if _, err := q.Select(zon.Value{}); err == nil {
 		t.Fatal("Select accepted invalid zon.Value")
 	}
+	if _, err := CompileQuery("keys(1)"); err == nil {
+		t.Fatal("CompileQuery accepted keys with argument")
+	}
+}
+
+func TestQueryKeys(t *testing.T) {
+	v, err := zon.Parse([]byte(`.{ .z = 1, .@"\xff" = 2, .a = 3 }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		filter string
+		want   []string
+	}{
+		{"keys_unsorted[]", []string{
+			`{"kind":"string","value":"z"}`,
+			`{"kind":"string","value":{"base64":"/w=="}}`,
+			`{"kind":"string","value":"a"}`,
+		}},
+		{"keys[]", []string{
+			`{"kind":"string","value":"a"}`,
+			`{"kind":"string","value":"z"}`,
+			`{"kind":"string","value":{"base64":"/w=="}}`,
+		}},
+	} {
+		q, err := CompileQuery(tc.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filter, err)
+		}
+		got, err := q.Select(v)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filter, err)
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %d results, want %d", tc.filter, len(got), len(tc.want))
+		}
+		for i := range got {
+			if string(got[i]) != tc.want[i] {
+				t.Errorf("%s[%d]: got %s, want %s", tc.filter, i, got[i], tc.want[i])
+			}
+		}
+	}
+
+	arr, err := zon.Parse([]byte(`.{ "x", "y" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := CompileQuery("keys[]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.Select(arr)
+	if err != nil || len(got) != 2 || string(got[0]) != `{"kind":"integer","value":"0"}` || string(got[1]) != `{"kind":"integer","value":"1"}` {
+		t.Fatalf("array keys: got %v, %v", got, err)
+	}
+
+	empty, err := zon.Parse([]byte(".{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := q.Select(empty); err != nil || len(res) != 0 {
+		t.Fatalf("empty keys[]: got %v, %v", res, err)
+	}
+	scalar, err := zon.Parse([]byte("42"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Select(scalar); err == nil || !strings.Contains(err.Error(), "cannot get keys of integer") {
+		t.Fatalf("scalar keys: got %v", err)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
@@ -18,13 +19,14 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("zonq", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	asJSON := flags.Bool("json", false, "emit one zon2json typed JSON node per result")
+	format := flags.String("format", "", "output format: zon, json, raw, plain, or ident")
+	asJSON := flags.Bool("json", false, "shorthand for --format=json (emit one zon2json typed JSON node per result)")
 	var raw bool
-	flags.BoolVar(&raw, "raw-output", false, "write selected strings as raw bytes followed by a newline")
+	flags.BoolVar(&raw, "raw-output", false, "shorthand for --format=raw (write selected strings as raw bytes)")
 	flags.BoolVar(&raw, "r", false, "alias for --raw-output")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: zonq [--json | -r | --raw-output] FILTER [FILE|-]")
-		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  and pipes (|)`)
+		fmt.Fprintln(stderr, "Usage: zonq [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
+		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  keys  keys_unsorted  and pipes (|)`)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -37,8 +39,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if raw && *asJSON {
-		fmt.Fprintln(stderr, "zonq: choose either --json or --raw-output")
+	render, ok := resolveFormat(*format, *asJSON, raw, stderr)
+	if !ok {
 		return 2
 	}
 	q, err := astjson.CompileQuery(flags.Arg(0))
@@ -55,13 +57,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		src, err = os.ReadFile(path)
 	}
 	if err == nil {
-		render := astjson.Render
-		switch {
-		case raw:
-			render = renderRaw
-		case *asJSON:
-			render = nil
-		}
 		err = selectValues(src, q, render, stdout)
 	}
 	if err != nil {
@@ -69,6 +64,47 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (func([]byte) ([]byte, error), bool) {
+	chosen := 0
+	if format != "" {
+		chosen++
+	}
+	if asJSON {
+		chosen++
+	}
+	if raw {
+		chosen++
+	}
+	if chosen > 1 {
+		fmt.Fprintln(stderr, "zonq: choose only one of --format, --json, or --raw-output")
+		return nil, false
+	}
+	mode := format
+	switch {
+	case asJSON:
+		mode = "json"
+	case raw:
+		mode = "raw"
+	case mode == "":
+		mode = "zon"
+	}
+	switch mode {
+	case "zon":
+		return astjson.Render, true
+	case "json":
+		return nil, true
+	case "raw":
+		return renderRaw, true
+	case "plain":
+		return renderPlain, true
+	case "ident":
+		return renderIdent, true
+	default:
+		fmt.Fprintf(stderr, "zonq: unknown format %q (expected zon, json, raw, plain, or ident)\n", mode)
+		return nil, false
+	}
 }
 
 func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer) error {
@@ -105,4 +141,29 @@ func renderRaw(data []byte) ([]byte, error) {
 		return []byte(v.Text), nil
 	}
 	return []byte(zon.Format(v)), nil
+}
+
+func renderPlain(data []byte) ([]byte, error) {
+	v, err := astjson.Unmarshal(data)
+	if err != nil {
+		return nil, err
+	}
+	if v.Kind == zon.String || v.Kind == zon.Enum {
+		return []byte(v.Text), nil
+	}
+	return []byte(zon.Format(v)), nil
+}
+
+func renderIdent(data []byte) ([]byte, error) {
+	v, err := astjson.Unmarshal(data)
+	if err != nil {
+		return nil, err
+	}
+	if v.Kind != zon.String && v.Kind != zon.Enum {
+		return nil, fmt.Errorf("cannot format %s as ZON identifier", v.Kind)
+	}
+	if v.Text == "" || strings.IndexByte(v.Text, 0) >= 0 {
+		return nil, fmt.Errorf("cannot format %q as ZON identifier", v.Text)
+	}
+	return []byte(zon.FormatName(v.Text)), nil
 }

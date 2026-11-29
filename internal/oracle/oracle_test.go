@@ -7,12 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/IvanIsCoding/go-zon/pkg/zon"
 	"github.com/IvanIsCoding/go-zon/internal/testcorpus"
+	"github.com/IvanIsCoding/go-zon/pkg/zon"
 	"github.com/google/go-cmp/cmp"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -116,7 +117,7 @@ func visit(t *testing.T, v zon.Value, out *[]event) {
 		e.Data = v.Text
 	case zon.Float:
 		e.Data = v.Text
-		if v.Text != "nan" && v.Text != "inf" && v.Text != "-inf" {
+		if !slices.Contains([]string{"nan", "inf", "-inf"}, v.Text) {
 			n, err := strconv.ParseFloat(v.Text, 64)
 			if err != nil {
 				t.Fatal(err)

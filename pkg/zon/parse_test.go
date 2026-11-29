@@ -24,27 +24,101 @@ func parse(t *testing.T, src string) zon.Value {
 func TestLiterals(t *testing.T) {
 	src := "\ufeff.{ // values\r\n null, false, true, .blue, .{}, 0b11, - 0o7, 0xFF_FF, 1e+23, -0.0, 0x1.fp-3, nan, inf, - // comment\n inf, 'λ', \"\\x00\\xff\",\n\\\\first\r\n \\\\second\n,}"
 	values := parse(t, src).Elements
-	want := []zon.Kind{zon.Null, zon.Boolean, zon.Boolean, zon.Enum, zon.Empty, zon.Integer, zon.Integer, zon.Integer, zon.Float, zon.Float, zon.Float, zon.Float, zon.Float, zon.Float, zon.Character, zon.String, zon.String}
+
+	type expectation struct {
+		kind zon.Kind
+		bool bool
+		int  int64
+		text string
+		char rune
+	}
+	want := []expectation{
+		{kind: zon.Null},
+		{kind: zon.Boolean, bool: false},
+		{kind: zon.Boolean, bool: true},
+		{kind: zon.Enum, text: "blue"},
+		{kind: zon.Empty},
+		{kind: zon.Integer, int: 3},
+		{kind: zon.Integer, int: -7},
+		{kind: zon.Integer, int: 65535},
+		{kind: zon.Float, text: "1e+23"},
+		{kind: zon.Float, text: "-0.0"},
+		{kind: zon.Float, text: "0x1.fp-3"},
+		{kind: zon.Float, text: "nan"},
+		{kind: zon.Float, text: "inf"},
+		{kind: zon.Float, text: "-inf"},
+		{kind: zon.Character, char: 'λ'},
+		{kind: zon.String, text: "\x00\xff"},
+		{kind: zon.String, text: "first\nsecond"},
+	}
 	if len(values) != len(want) {
-		t.Fatalf("%d values", len(values))
+		t.Fatalf("got %d values, want %d", len(values), len(want))
 	}
-	for i, v := range values {
-		if v.Kind != want[i] {
-			t.Errorf("%d: kind %s", i, v.Kind)
+	for i, w := range want {
+		v := values[i]
+		if v.Kind != w.kind {
+			t.Errorf("[%d] kind = %s, want %s", i, v.Kind, w.kind)
+			continue
 		}
-	}
-	if values[1].Bool || !values[2].Bool || values[3].Text != "blue" || values[5].Int.Int64() != 3 || values[6].Int.Int64() != -7 || values[7].Int.Int64() != 65535 || values[9].Text != "-0.0" || values[14].Char != 'λ' || values[15].Text != "\x00\xff" || values[16].Text != "first\nsecond" {
-		t.Fatal(values)
+		switch w.kind {
+		case zon.Boolean:
+			if v.Bool != w.bool {
+				t.Errorf("[%d] bool = %v, want %v", i, v.Bool, w.bool)
+			}
+		case zon.Integer:
+			if v.Int == nil || v.Int.Int64() != w.int {
+				t.Errorf("[%d] int = %v, want %d", i, v.Int, w.int)
+			}
+		case zon.Float, zon.String, zon.Enum:
+			if v.Text != w.text {
+				t.Errorf("[%d] text = %q, want %q", i, v.Text, w.text)
+			}
+		case zon.Character:
+			if v.Char != w.char {
+				t.Errorf("[%d] char = %q, want %q", i, v.Char, w.char)
+			}
+		}
 	}
 }
 
 func TestErrors(t *testing.T) {
-	for _, src := range []string{"", "1 2", "01", "0x_1", "-0xinf", "//\t1", "9e+", "1__0", "-0", "-nan", "'ab'", `"\q"`, `"\u{d800}"`, "foo()", "(true)", ".if", ` .@"" `, `.@"\x00"`, ".{.a=1,2}", ".{1,,}", ".{.a=1", string([]byte{255}), strings.Repeat(".{", 1200) + "0" + strings.Repeat("}", 1200)} {
-		var e *zon.ParseError
-		if _, err := zon.Parse([]byte(src)); !errors.As(err, &e) {
-			t.Errorf("wanted parse error for %.40q, got %v", src, err)
-		}
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"empty", ""},
+		{"trailing value", "1 2"},
+		{"leading zero", "01"},
+		{"underscore after base", "0x_1"},
+		{"hex infinity", "-0xinf"},
+		{"tab in comment", "//\t1"},
+		{"incomplete exponent", "9e+"},
+		{"double underscore", "1__0"},
+		{"negative integer zero", "-0"},
+		{"negative nan", "-nan"},
+		{"multi-char literal", "'ab'"},
+		{"unknown escape", `"\q"`},
+		{"surrogate unicode escape", `"\u{d800}"`},
+		{"function call", "foo()"},
+		{"grouped expression", "(true)"},
+		{"reserved keyword enum", ".if"},
+		{"empty quoted identifier", ` .@"" `},
+		{"nul in quoted identifier", `.@"\x00"`},
+		{"mixed object and array", ".{.a=1,2}"},
+		{"double comma", ".{1,,}"},
+		{"unclosed aggregate", ".{.a=1"},
+		{"invalid utf-8", string([]byte{255})},
+		{"excessive nesting", strings.Repeat(".{", 1200) + "0" + strings.Repeat("}", 1200)},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var e *zon.ParseError
+			if _, err := zon.Parse([]byte(tc.src)); !errors.As(err, &e) {
+				t.Errorf("wanted *zon.ParseError for %.40q, got %v", tc.src, err)
+			}
+		})
+	}
+
 	const dup = ".{.a=\"λ\",\n .@\"\\x61\"=2}"
 	var e *zon.ParseError
 	_, err := zon.Parse([]byte(dup))
@@ -133,10 +207,34 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, src []byte) {
 		v, err := zon.Parse(src)
-		if err == nil && (v.Span.Start < 0 || v.Span.End > len(src) || v.Span.End <= v.Span.Start) {
-			t.Fatal(v.Span)
+		if err == nil {
+			checkValueInvariants(t, v, zon.Span{Start: 0, End: len(src)})
 		}
 	})
+}
+
+func checkValueInvariants(t *testing.T, v zon.Value, bounds zon.Span) {
+	t.Helper()
+	if v.Span.Start < bounds.Start || v.Span.End > bounds.End || v.Span.End <= v.Span.Start {
+		t.Fatalf("invalid span %+v outside bounds %+v", v.Span, bounds)
+	}
+	if v.Kind == zon.Integer && v.Int == nil {
+		t.Fatalf("integer value with nil Int at %+v", v.Span)
+	}
+	for _, elem := range v.Elements {
+		checkValueInvariants(t, elem, v.Span)
+	}
+	seen := make(map[string]bool, len(v.Fields))
+	for _, f := range v.Fields {
+		if f.NameSpan.Start < v.Span.Start || f.NameSpan.End > v.Span.End || f.NameSpan.End <= f.NameSpan.Start {
+			t.Fatalf("invalid field name span %+v outside %+v", f.NameSpan, v.Span)
+		}
+		if seen[f.Name] {
+			t.Fatalf("duplicate field %q in %+v", f.Name, v.Span)
+		}
+		seen[f.Name] = true
+		checkValueInvariants(t, f.Value, v.Span)
+	}
 }
 
 func TestConformanceCorpus(t *testing.T) {

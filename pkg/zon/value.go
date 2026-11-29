@@ -17,14 +17,17 @@ const (
 	String    Kind = "string"
 	Character Kind = "character"
 	Enum      Kind = "enum"
-	Empty     Kind = "empty"
-	Array     Kind = "array"
-	Object    Kind = "object"
+	// Empty represents `.{}`, which ZON does not distinguish between an empty
+	// object and an empty array without a target type.
+	Empty  Kind = "empty"
+	Array  Kind = "array"
+	Object Kind = "object"
 )
 
 // Span is a half-open byte range in the original input.
 type Span struct{ Start, End int }
 
+// Field is a single named entry in an Object, preserving its decoded name and span.
 type Field struct {
 	Name     string
 	NameSpan Span

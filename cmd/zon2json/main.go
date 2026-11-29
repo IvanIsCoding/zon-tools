@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -21,7 +22,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprintln(stderr, "Usage: zon2json [FILE|-]") }
 	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
+		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
@@ -48,15 +49,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "zon2json: %s: %v\n", path, err)
 		return 1
 	}
-	output := struct {
-		Source string `json:"source"`
-		Root   node   `json:"root"`
-	}{string(src), encode(v)}
+	output := document{
+		Source: string(src),
+		Root:   encode(v),
+	}
 	if err := json.NewEncoder(stdout).Encode(output); err != nil {
 		fmt.Fprintln(stderr, "zon2json:", err)
 		return 1
 	}
 	return 0
+}
+
+type document struct {
+	Source string `json:"source"`
+	Root   node   `json:"root"`
 }
 
 type node struct {
@@ -69,15 +75,17 @@ type field struct {
 	Value node `json:"value"`
 }
 
+type base64Bytes struct {
+	Base64 []byte `json:"base64"`
+}
+
 // encoding/json replaces invalid UTF-8 in strings. Use its base64 encoding
 // for byte slices when representing those values or field names.
 func byteText(s string) any {
 	if utf8.ValidString(s) {
 		return s
 	}
-	return struct {
-		Base64 []byte `json:"base64"`
-	}{[]byte(s)}
+	return base64Bytes{Base64: []byte(s)}
 }
 
 func encode(v zon.Value) node {
@@ -103,9 +111,11 @@ func encode(v zon.Value) node {
 	case zon.Object:
 		fields := make([]field, len(v.Fields))
 		for i, f := range v.Fields {
-			fields[i] = field{byteText(f.Name), encode(f.Value)}
+			fields[i] = field{Name: byteText(f.Name), Value: encode(f.Value)}
 		}
 		n.Value = fields
+	default:
+		panic(fmt.Sprintf("zon2json: unsupported value kind %q", v.Kind))
 	}
 	return n
 }

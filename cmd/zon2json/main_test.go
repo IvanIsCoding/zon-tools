@@ -45,10 +45,24 @@ func TestLosslessDocument(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	for _, args := range [][]string{nil, {"absent.zon"}, {"one", "two"}} {
-		var out, diag bytes.Buffer
-		if code := run(args, strings.NewReader(".{"), &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
-			t.Fatalf("%q: code=%d stdout=%q stderr=%q", args, code, out.String(), diag.String())
-		}
+	cases := []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"invalid stdin", nil, 1},
+		{"missing file", []string{"absent.zon"}, 1},
+		{"extra arguments", []string{"one", "two"}, 2},
+		{"unknown flag", []string{"-unknown"}, 2},
+		{"help flag", []string{"-h"}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			code := run(tc.args, strings.NewReader(".{"), &out, &diag)
+			if code != tc.wantCode || out.Len() != 0 || diag.Len() == 0 {
+				t.Fatalf("code=%d (want %d) stdout=%q stderr=%q", code, tc.wantCode, out.String(), diag.String())
+			}
+		})
 	}
 }

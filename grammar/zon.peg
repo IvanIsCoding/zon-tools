@@ -8,6 +8,7 @@ package zon
 type parser Peg {
 }
 
+# Optional leading literal UTF-8 BOM (U+FEFF) inside the single quotes.
 Document <- '﻿'? Skip Value Skip !.
 Value <- &{depth < 1024} (Aggregate / Enum / Negative / Number / String / Lines / Character / Word)
 Aggregate <- '.' Skip '{' Skip (Fields / Items)? '}'

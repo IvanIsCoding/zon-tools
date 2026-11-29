@@ -22,7 +22,7 @@ func parse(t *testing.T, src string) zon.Value {
 }
 
 func TestLiterals(t *testing.T) {
-	src := "\ufeff.{ // values\r\n null, false, true, .blue, .{}, 0b11, - 0o7, 0xFF_FF, 1e+23, -0.0, 0x1.fp-3, nan, inf, - // comment\n inf, 'λ', \"\\x00\\xff\",\n\\\\first\r\n \\\\second\n,}"
+	src := "\ufeff.{ // values\r\n null, false, true, .blue, .{}, 0b11, - 0o7, 0xFF_FF, 1e+23, -0.0, 0x1.fp-3, nan, inf, - // comment\n inf, 'a', '\\xff', 'λ', \"\\n\\r\\t\\\\'\\\"\", \"\\x00\\xff\\u{1f600}\",\n\\\\first\r\n \\\\second\n,}"
 	values := parse(t, src).Elements
 
 	type expectation struct {
@@ -47,8 +47,11 @@ func TestLiterals(t *testing.T) {
 		{kind: zon.Float, text: "nan"},
 		{kind: zon.Float, text: "inf"},
 		{kind: zon.Float, text: "-inf"},
+		{kind: zon.Character, char: 'a'},
+		{kind: zon.Character, char: 0xff},
 		{kind: zon.Character, char: 'λ'},
-		{kind: zon.String, text: "\x00\xff"},
+		{kind: zon.String, text: "\n\r\t\\'\""},
+		{kind: zon.String, text: "\x00\xff😀"},
 		{kind: zon.String, text: "first\nsecond"},
 	}
 	if len(values) != len(want) {
@@ -96,14 +99,22 @@ func TestErrors(t *testing.T) {
 		{"double underscore", "1__0"},
 		{"negative integer zero", "-0"},
 		{"negative nan", "-nan"},
+		{"empty character literal", "''"},
 		{"multi-char literal", "'ab'"},
+		{"bad escape in character literal", `'\q'`},
 		{"unknown escape", `"\q"`},
+		{"short hex escape", `"\x1"`},
+		{"invalid hex escape", `"\xzz"`},
+		{"unicode escape without braces", `"\u1234"`},
+		{"empty unicode escape", `"\u{}"`},
 		{"surrogate unicode escape", `"\u{d800}"`},
+		{"unknown bare identifier", "foo"},
 		{"function call", "foo()"},
 		{"grouped expression", "(true)"},
 		{"reserved keyword enum", ".if"},
 		{"empty quoted identifier", ` .@"" `},
 		{"nul in quoted identifier", `.@"\x00"`},
+		{"bad escape in quoted identifier", `.@"\q"`},
 		{"mixed object and array", ".{.a=1,2}"},
 		{"double comma", ".{1,,}"},
 		{"unclosed aggregate", ".{.a=1"},
@@ -124,6 +135,9 @@ func TestErrors(t *testing.T) {
 	_, err := zon.Parse([]byte(dup))
 	if !errors.As(err, &e) || e.Offset != strings.Index(dup, "@") || e.Line != 2 || e.Column != 3 {
 		t.Fatal(err)
+	}
+	if got, want := e.Error(), "zon:2:3: duplicate field a"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,4 +66,16 @@ func TestErrors(t *testing.T) {
 			}
 		})
 	}
+	t.Run("stdout write failure", func(t *testing.T) {
+		var diag bytes.Buffer
+		if code := run(nil, strings.NewReader("true"), errWriter{}, &diag); code != 1 || diag.Len() == 0 {
+			t.Fatalf("code=%d stderr=%q", code, diag.String())
+		}
+	})
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
 }

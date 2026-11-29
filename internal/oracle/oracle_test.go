@@ -3,6 +3,11 @@ package oracle_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -11,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/IvanIsCoding/go-zon/internal/testcorpus"
 	"github.com/IvanIsCoding/go-zon/pkg/zon"
@@ -21,7 +27,7 @@ import (
 
 type event struct{ Kind, Data string }
 
-func buildGuest(t *testing.T) []byte {
+func requireZigVersion(t *testing.T) {
 	t.Helper()
 	version, err := exec.Command("zig", "version").Output()
 	if err != nil {
@@ -30,6 +36,11 @@ func buildGuest(t *testing.T) []byte {
 	if strings.TrimSpace(string(version)) != "0.17.1" {
 		t.Fatalf("oracle requires Zig 0.17.1, found %s", version)
 	}
+}
+
+func buildGuest(t *testing.T) []byte {
+	t.Helper()
+	requireZigVersion(t)
 	path := filepath.Join(t.TempDir(), "oracle.wasm")
 	cmd := exec.Command("zig", "build-exe", "guest/oracle.zig", "-target", "wasm32-freestanding", "-O", "ReleaseSafe", "-fno-entry", "-rdynamic", "-femit-bin="+path)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -135,5 +146,154 @@ func visit(t *testing.T, v zon.Value, out *[]event) {
 	}
 	if v.Kind == zon.Array || v.Kind == zon.Object {
 		*out = append(*out, event{"end", ""})
+	}
+}
+
+// TestZigImportOracle validates all valid fixtures using Zig's language-level
+// `@import("*.zon")` rather than `std.zig.Zoir`, comparing Zig's JSON output
+// side-by-side against Go's parsed values.
+func TestZigImportOracle(t *testing.T) {
+	requireZigVersion(t)
+
+	workDir := t.TempDir()
+	guestSrc, err := os.ReadFile("guest/import_oracle.zig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "import_oracle.zig"), guestSrc, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	validRoot := filepath.Join("../../testdata", "valid")
+	var fixtures []string
+	var body strings.Builder
+	body.WriteString("const std = @import(\"std\");\n")
+	body.WriteString("pub fn run(jw: *std.json.Stringify, comptime emit: anytype) !void {\n")
+
+	err = fs.WalkDir(os.DirFS(validRoot), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || filepath.Ext(rel) != ".zon" {
+			return nil
+		}
+		src, err := os.ReadFile(filepath.Join(validRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(workDir, "valid", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, src, 0600); err != nil {
+			return err
+		}
+		fixtures = append(fixtures, rel)
+		importPath := "valid/" + rel
+		// Zig requires a known float result type for `nan` and `inf` literals.
+		if rel == "floats.zon" {
+			fmt.Fprintf(&body, "    { const v: [6]f64 = @import(%q); try emit(jw, %q, v); }\n", importPath, rel)
+		} else {
+			fmt.Fprintf(&body, "    try emit(jw, %q, @import(%q));\n", rel, importPath)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fixtures) == 0 {
+		t.Fatal("no valid fixtures found")
+	}
+	body.WriteString("}\n")
+	if err := os.WriteFile(filepath.Join(workDir, "fixtures.zig"), []byte(body.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("zig", "run", filepath.Join(workDir, "import_oracle.zig"))
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			t.Fatalf("zig run import_oracle.zig: %v\n%s", err, exitErr.Stderr)
+		}
+		t.Fatalf("zig run import_oracle.zig: %v", err)
+	}
+
+	var zigDocs map[string]any
+	if err := json.Unmarshal(out, &zigDocs); err != nil {
+		t.Fatalf("unmarshal Zig JSON: %v\n%s", err, out)
+	}
+
+	for _, rel := range fixtures {
+		t.Run(rel, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join(validRoot, filepath.FromSlash(rel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := zon.Parse(src)
+			if err != nil {
+				t.Fatalf("zon.Parse: %v", err)
+			}
+			zigVal, ok := zigDocs[rel]
+			if !ok {
+				t.Fatalf("missing %q in Zig output", rel)
+			}
+			goVal := encodeForImportOracle(t, v)
+			if diff := cmp.Diff(zigVal, goVal); diff != "" {
+				t.Fatalf("decoded JSON (-Zig @import +Go):\n%s", diff)
+			}
+		})
+	}
+}
+
+func encodeBytesJSON(s string) any {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return map[string]any{"base64": base64.StdEncoding.EncodeToString([]byte(s))}
+}
+
+func encodeForImportOracle(t *testing.T, v zon.Value) any {
+	t.Helper()
+	switch v.Kind {
+	case zon.Null, zon.Empty:
+		return map[string]any{"kind": string(v.Kind), "value": nil}
+	case zon.Boolean:
+		return map[string]any{"kind": "bool", "value": v.Bool}
+	case zon.Integer:
+		return map[string]any{"kind": "integer", "value": v.Int.String()}
+	case zon.Character:
+		// Zig `@import` evaluates character literals as `comptime_int`.
+		return map[string]any{"kind": "integer", "value": strconv.Itoa(int(v.Char))}
+	case zon.Float:
+		val := v.Text
+		if !slices.Contains([]string{"nan", "inf", "-inf"}, v.Text) {
+			n, err := strconv.ParseFloat(v.Text, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			val = strconv.FormatUint(math.Float64bits(n), 16)
+		}
+		return map[string]any{"kind": "float", "value": val}
+	case zon.String, zon.Enum:
+		return map[string]any{"kind": string(v.Kind), "value": encodeBytesJSON(v.Text)}
+	case zon.Array:
+		items := make([]any, len(v.Elements))
+		for i, item := range v.Elements {
+			items[i] = encodeForImportOracle(t, item)
+		}
+		return map[string]any{"kind": "array", "value": items}
+	case zon.Object:
+		fields := make([]any, len(v.Fields))
+		for i, f := range v.Fields {
+			fields[i] = map[string]any{
+				"name":  encodeBytesJSON(f.Name),
+				"value": encodeForImportOracle(t, f.Value),
+			}
+		}
+		return map[string]any{"kind": "object", "value": fields}
+	default:
+		t.Fatalf("unsupported kind %q", v.Kind)
+		return nil
 	}
 }

@@ -4,6 +4,7 @@ package edit
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
@@ -22,6 +23,8 @@ type editor struct {
 	ast []byte
 }
 
+// Apply executes one or more --then-separated edit commands on a ZON document,
+// preserving surrounding formatting and comments while verifying each edit against JSON Patch.
 func Apply(src []byte, args []string) ([]byte, error) {
 	d, err := zon.ParseDocument(src)
 	if err != nil {
@@ -39,7 +42,7 @@ func Apply(src []byte, args []string) ([]byte, error) {
 		}
 		cmd := args[:end]
 		if len(cmd) < 2 {
-			return nil, fmt.Errorf("expected VERB PATH [ZON]")
+			return nil, errors.New("expected VERB PATH [ZON]")
 		}
 		if err := e.command(cmd); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", cmd[0], cmd[1], err)
@@ -61,10 +64,10 @@ func equal(a, b zon.Value) bool {
 func (e *editor) command(args []string) error {
 	verb := args[0]
 	if verb != "set" && verb != "add" && verb != "remove" {
-		return fmt.Errorf("unknown verb")
+		return errors.New("unknown verb")
 	}
 	if len(args) != 3 && !(verb == "remove" && len(args) == 2) {
-		return fmt.Errorf("unexpected argument count")
+		return errors.New("unexpected argument count")
 	}
 	steps, err := parsePath(args[1])
 	if err != nil {

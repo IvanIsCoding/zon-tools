@@ -141,3 +141,24 @@ func TestRawOutput(t *testing.T) {
 		t.Errorf("conflicting modes: got %d %q %s", code, out, diag)
 	}
 }
+
+func TestCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"help", []string{"-h"}, 0},
+		{"unknown flag", []string{"-unknown"}, 2},
+		{"missing filter", nil, 2},
+		{"extra args", []string{".", "a", "b"}, 2},
+		{"missing file", []string{".", "absent.zon"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, diag := invoke(tc.args, "")
+			if code != tc.wantCode || out != "" || diag == "" {
+				t.Fatalf("code=%d (want %d) out=%q diag=%q", code, tc.wantCode, out, diag)
+			}
+		})
+	}
+}

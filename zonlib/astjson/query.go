@@ -2,6 +2,7 @@ package astjson
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ func hasDeclarations(ast *gojq.Query) bool {
 
 func (q *Query) compile(ast *gojq.Query) error {
 	if hasDeclarations(ast) {
-		return fmt.Errorf("unsupported filter: declarations and bindings")
+		return errors.New("unsupported filter: declarations and bindings")
 	}
 	t := ast.Term
 	if t == nil {
@@ -113,7 +114,11 @@ func (q *Query) addIndex(idx *gojq.Index) error {
 // Select returns one complete typed AST JSON document per match in source order.
 // A failed selection returns no results, including when an earlier item matched.
 func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
-	current := []node{encode(v)}
+	root, err := encode(v)
+	if err != nil {
+		return nil, err
+	}
+	current := []node{root}
 	for _, step := range q.steps {
 		var next []node
 		for _, n := range current {

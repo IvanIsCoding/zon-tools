@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // Unmarshal decodes one complete typed AST JSON document.
 func Unmarshal(data []byte) (zon.Value, error) {
 	if !utf8.Valid(data) {
-		return zon.Value{}, fmt.Errorf("invalid UTF-8 in AST JSON")
+		return zon.Value{}, errors.New("invalid UTF-8 in AST JSON")
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
@@ -24,7 +25,7 @@ func Unmarshal(data []byte) (zon.Value, error) {
 		return zon.Value{}, err
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
-		return zon.Value{}, fmt.Errorf("unexpected data after AST")
+		return zon.Value{}, errors.New("unexpected data after AST")
 	}
 	return decode(raw, "$", 0)
 }
@@ -34,8 +35,11 @@ func byteValue(raw any) (string, bool) {
 		return s, true
 	}
 	obj, ok := raw.(map[string]any)
-	s, okText := obj["base64"].(string)
-	if !ok || len(obj) != 1 || !okText {
+	if !ok || len(obj) != 1 {
+		return "", false
+	}
+	s, ok := obj["base64"].(string)
+	if !ok {
 		return "", false
 	}
 	b, err := base64.StdEncoding.Strict().DecodeString(s)

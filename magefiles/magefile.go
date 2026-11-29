@@ -92,7 +92,7 @@ func runCover(outPath string) error {
 	}
 	defer os.Remove(rawPath)
 
-	if err := run("go", "test", "-coverprofile="+rawPath, "./..."); err != nil {
+	if err := run("go", "test", "-coverpkg=./...", "-coverprofile="+rawPath, "./..."); err != nil {
 		return err
 	}
 

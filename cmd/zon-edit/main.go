@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/IvanIsCoding/zon-tools/internal/edit"
+	"github.com/IvanIsCoding/zon-tools/zonlib/edit"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
@@ -45,22 +45,12 @@ func editFile(path string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Serialize cooperating writers across the read/modify/rename transaction.
-	lock := path + ".zon-edit.lock"
-	l, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return fmt.Errorf("acquire edit lock: %w", err)
-	}
-	defer os.Remove(lock)
-	if err := l.Close(); err != nil {
-		return err
-	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("expected regular file")
+		return errors.New("expected regular file")
 	}
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -70,21 +60,5 @@ func editFile(path string, args []string) error {
 	if err != nil || bytes.Equal(out, src) {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".zon-edit-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(out); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(info.Mode()); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return os.WriteFile(path, out, info.Mode().Perm())
 }

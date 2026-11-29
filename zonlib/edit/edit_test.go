@@ -30,6 +30,8 @@ func TestEdits(t *testing.T) {
 		{"multiline replacement", ".{.a=1}", `.{.a="one\x0atwo"}`, []string{"set", ".a", `\\one
 \\two`}},
 		{"multiline item", ".{.xs=.{\n  \\\\line\n}}", ".{.xs=.{\n  \\\\line\n  , 2\n}}", []string{"add", ".xs", "2"}},
+		{"inline trailing comma", ".{ .a = 1, }", ".{ .a = 1, .b = 2, }", []string{"set", ".b", "2"}},
+		{"inline remove trailing spaces", ".{ .a = 1,   .b = 2 }", ".{ .a = 1 }", []string{"remove", ".b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := Apply([]byte(tc.src), tc.args)
@@ -72,4 +74,9 @@ func TestRejectedInputs(t *testing.T) {
 			}
 		})
 	}
+	t.Run("invalid source", func(t *testing.T) {
+		if _, err := Apply([]byte(".{"), []string{"set", ".a", "1"}); err == nil {
+			t.Fatal("Apply accepted invalid ZON source")
+		}
+	})
 }

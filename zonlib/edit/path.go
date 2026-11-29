@@ -1,6 +1,7 @@
 package edit
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -41,7 +42,7 @@ func parsePath(path string) ([]step, error) {
 		path = path[len(m[0]):]
 	}
 	if len(steps) == 0 {
-		return nil, fmt.Errorf("empty path")
+		return nil, errors.New("empty path")
 	}
 	return steps, nil
 }

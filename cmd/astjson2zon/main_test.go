@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,4 +66,44 @@ func TestInvalidAST(t *testing.T) {
 			t.Fatalf("accepted %s", input)
 		}
 	}
+}
+
+func TestCLI(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "doc.json")
+	if err := os.WriteFile(path, []byte(`{"kind":"null","value":null}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	if code := run([]string{path}, strings.NewReader(""), &out, &diag); code != 0 || out.String() != "null\n" {
+		t.Fatalf("file input: code=%d out=%q diag=%q", code, out.String(), diag.String())
+	}
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"help", []string{"-h"}, 0},
+		{"unknown flag", []string{"-unknown"}, 2},
+		{"extra args", []string{"a", "b"}, 2},
+		{"missing file", []string{"absent.json"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			if code := run(tc.args, strings.NewReader(""), &out, &diag); code != tc.wantCode || out.Len() != 0 || diag.Len() == 0 {
+				t.Fatalf("code=%d (want %d) out=%q diag=%q", code, tc.wantCode, out.String(), diag.String())
+			}
+		})
+	}
+	t.Run("stdout write failure", func(t *testing.T) {
+		var diag bytes.Buffer
+		if code := run(nil, strings.NewReader(`{"kind":"null","value":null}`), errWriter{}, &diag); code != 1 || diag.Len() == 0 {
+			t.Fatalf("code=%d diag=%q", code, diag.String())
+		}
+	})
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
 }

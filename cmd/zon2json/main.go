@@ -1,10 +1,14 @@
+// Command zon2json converts one ZON document into typed AST JSON.
 package main
 
 import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"os"
 
-	"github.com/IvanIsCoding/zon-tools/internal/convert"
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 )
@@ -12,13 +16,49 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return convert.Run("zon2json", transform, args, stdin, stdout, stderr)
-}
-
-func transform(src []byte) ([]byte, error) {
+	flags := flag.NewFlagSet("zon2json", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprintln(stderr, "Usage: zon2json [FILE|-]") }
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() > 1 {
+		flags.Usage()
+		return 2
+	}
+	path := flags.Arg(0)
+	var src []byte
+	var err error
+	if flags.NArg() == 0 || path == "-" {
+		path = "<stdin>"
+		src, err = io.ReadAll(stdin)
+	} else {
+		src, err = os.ReadFile(path)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "zon2json:", err)
+		return 1
+	}
 	v, err := zon.Parse(src)
 	if err != nil {
-		return nil, err
+		fmt.Fprintf(stderr, "zon2json: %s: %v\n", path, err)
+		return 1
 	}
-	return astjson.Marshal(v)
+	out, err := astjson.Marshal(v)
+	if err != nil {
+		fmt.Fprintf(stderr, "zon2json: %s: %v\n", path, err)
+		return 1
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(out) + 1)
+	buf.Write(out)
+	buf.WriteByte('\n')
+	if _, err := buf.WriteTo(stdout); err != nil {
+		fmt.Fprintln(stderr, "zon2json:", err)
+		return 1
+	}
+	return 0
 }

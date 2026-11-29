@@ -53,3 +53,24 @@ func TestExplicitFileRequired(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIErrors(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"help", []string{"-h"}, 0},
+		{"unknown flag", []string{"-unknown"}, 2},
+		{"missing file", []string{"--file", filepath.Join(dir, "absent.zon"), "set", ".a", "1"}, 1},
+		{"directory target", []string{"--file", dir, "set", ".a", "1"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var diag bytes.Buffer
+			if code := run(tc.args, &diag); code != tc.wantCode || diag.Len() == 0 {
+				t.Fatalf("code=%d (want %d) stderr=%q", code, tc.wantCode, diag.String())
+			}
+		})
+	}
+}

@@ -44,11 +44,11 @@ func indent(s string, pos int) string {
 
 func (d source) appendEntry(v zon.Value, entry string) string {
 	s := d.Source
-	close := v.Span.End - 1
+	closePos := v.Span.End - 1
 	items := entries(d, v)
-	open := d.punctuation(v.Span.Start, close, '{')
+	open := d.punctuation(v.Span.Start, closePos, '{')
 	anchor := open + 1
-	indentation := indent(s, close) + "    "
+	indentation := indent(s, closePos) + "    "
 	trailing := false
 	needsComma := false
 	lastIsLines := false
@@ -61,7 +61,7 @@ func (d source) appendEntry(v zon.Value, entry string) string {
 		} else {
 			lastIsLines = isLines(s, v.Fields[len(items)-1].Value)
 		}
-		comma := d.punctuation(anchor, close, ',')
+		comma := d.punctuation(anchor, closePos, ',')
 		trailing = comma >= 0
 		if trailing {
 			anchor = comma + 1
@@ -69,7 +69,7 @@ func (d source) appendEntry(v zon.Value, entry string) string {
 			needsComma = true
 		}
 	}
-	gap := s[anchor:close]
+	gap := s[anchor:closePos]
 	newline := "\n"
 	if strings.Contains(s[v.Span.Start:v.Span.End], "\r\n") {
 		newline = "\r\n"
@@ -77,7 +77,7 @@ func (d source) appendEntry(v zon.Value, entry string) string {
 	if n := strings.IndexByte(gap, '\n'); n >= 0 {
 		pos := anchor + n + 1
 		if len(items) == 0 {
-			pos = lineStart(s, close)
+			pos = lineStart(s, closePos)
 		}
 		suffix := ""
 		if trailing || len(items) == 0 {

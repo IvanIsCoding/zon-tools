@@ -1,0 +1,67 @@
+package astjson
+
+import (
+	"strings"
+	"testing"
+
+	zon "github.com/IvanIsCoding/zon-tools/zonlib"
+)
+
+func TestMarshalErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		val  zon.Value
+	}{
+		{"zero kind", zon.Value{}},
+		{"unsupported kind", zon.Value{Kind: zon.Kind("bogus")}},
+		{"nil integer", zon.Value{Kind: zon.Integer}},
+		{"invalid array element", zon.Value{Kind: zon.Array, Elements: []zon.Value{{}}}},
+		{"invalid object field", zon.Value{Kind: zon.Object, Fields: []zon.Field{{Name: "a"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Marshal(tc.val); err == nil {
+				t.Fatalf("Marshal(%+v) succeeded, want error", tc.val)
+			}
+		})
+	}
+}
+
+func TestUnmarshalErrors(t *testing.T) {
+	deep := strings.Repeat(`{"kind":"array","value":[`, 1026) +
+		`{"kind":"null","value":null}` +
+		strings.Repeat(`]}`, 1026)
+
+	for _, tc := range []struct {
+		name string
+		src  []byte
+	}{
+		{"invalid utf-8", []byte{0xff}},
+		{"malformed json", []byte("{")},
+		{"non-string base64", []byte(`{"kind":"string","value":{"base64":123}}`)},
+		{"missing value key", []byte(`{"kind":"null"}`)},
+		{"extra node key", []byte(`{"kind":"null","value":null,"extra":1}`)},
+		{"nesting limit", []byte(deep)},
+		{"non-array payload for array", []byte(`{"kind":"array","value":123}`)},
+		{"invalid array child", []byte(`{"kind":"array","value":[{"kind":"unknown","value":null}]}`)},
+		{"invalid object child", []byte(`{"kind":"object","value":[{"name":"a","value":{"kind":"unknown","value":null}}]}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Unmarshal(tc.src); err == nil {
+				t.Fatalf("Unmarshal(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+}
+
+func TestQueryErrors(t *testing.T) {
+	if _, err := CompileQuery("(1 + 2) | .a"); err == nil {
+		t.Fatal("CompileQuery accepted unsupported left side of pipe")
+	}
+	q, err := CompileQuery(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Select(zon.Value{}); err == nil {
+		t.Fatal("Select accepted invalid zon.Value")
+	}
+}

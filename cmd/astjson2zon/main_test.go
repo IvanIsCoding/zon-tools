@@ -57,7 +57,7 @@ func TestInvalidAST(t *testing.T) {
 	for _, input := range []string{
 		`{"kind":"array","value":[]}`, `{"kind":"integer","value":42}`,
 		`{"kind":"float","value":"1.2 // comment"}`, `{"kind":"string","value":{"base64":"" ,"extra":0}}`,
-		`{"kind":"enum","value":""}`, `{"kind":"character","value":55296}`,
+		`{"kind":"enum","value":""}`, `{"kind":"character","value":1114112}`,
 		`{"kind":"object","value":[{"name":"x","value":{"kind":"null","value":null}},{"name":"x","value":{"kind":"empty","value":null}}]}`,
 		`{"kind":"bool","value":true} {}`, `{"kind":"unknown","value":null}`,
 	} {

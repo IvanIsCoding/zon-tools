@@ -71,19 +71,27 @@ func parseHexEscape(s string) (string, int, error) {
 	return string([]byte{byte(n)}), 4, nil
 }
 
-func parseUnicodeEscape(s string) (string, int, error) {
+func parseUnicodeCodePoint(s string) (rune, int, error) {
 	if len(s) < 5 || s[2] != '{' {
-		return "", 0, errEscape
+		return 0, 0, errEscape
 	}
 	end := strings.IndexByte(s, '}')
 	if end < 4 {
-		return "", 0, errEscape
+		return 0, 0, errEscape
 	}
 	n, err := strconv.ParseUint(s[3:end], 16, 32)
-	if err != nil || !utf8.ValidRune(rune(n)) {
+	if err != nil || n > utf8.MaxRune {
+		return 0, 0, errEscape
+	}
+	return rune(n), end + 1, nil
+}
+
+func parseUnicodeEscape(s string) (string, int, error) {
+	r, n, err := parseUnicodeCodePoint(s)
+	if err != nil || !utf8.ValidRune(r) {
 		return "", 0, errEscape
 	}
-	return string(rune(n)), end + 1, nil
+	return string(r), n, nil
 }
 
 func unquote(raw string) (string, error) {
@@ -103,6 +111,19 @@ func character(raw string) (rune, error) {
 	s := raw[1 : len(raw)-1]
 	if len(s) == 0 {
 		return 0, errCharacter
+	}
+	// Character literals hold any 21-bit Unicode code point (0..0x10ffff),
+	// including surrogates, matching Zig's ZON parser. Decode \u{...} directly
+	// because Go's string(rune) replaces surrogates with U+FFFD.
+	if strings.HasPrefix(s, `\u`) {
+		r, n, err := parseUnicodeCodePoint(s)
+		if err != nil {
+			return 0, err
+		}
+		if n != len(s) {
+			return 0, errCharacter
+		}
+		return r, nil
 	}
 	part, n, err := unit(s)
 	if err != nil {

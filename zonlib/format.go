@@ -58,7 +58,11 @@ func format(b *strings.Builder, v Value, depth int) {
 	case String:
 		b.WriteString(quote(v.Text, '"'))
 	case Character:
-		b.WriteString(quote(string(v.Char), '\''))
+		if !utf8.ValidRune(v.Char) {
+			fmt.Fprintf(b, `'\u{%x}'`, v.Char)
+		} else {
+			b.WriteString(quote(string(v.Char), '\''))
+		}
 	case Enum:
 		b.WriteString("." + FormatName(v.Text))
 	case Boolean:

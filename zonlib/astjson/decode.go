@@ -77,7 +77,7 @@ func decode(raw any, path string, depth int) (zon.Value, error) {
 	case zon.Character:
 		n, isNum := payload.(json.Number)
 		i, err := n.Int64()
-		ok = isNum && err == nil && i >= 0 && i <= utf8.MaxRune && utf8.ValidRune(rune(i))
+		ok = isNum && err == nil && i >= 0 && i <= utf8.MaxRune
 		v.Char = rune(i)
 	case zon.String, zon.Enum:
 		v.Text, ok = byteValue(payload)

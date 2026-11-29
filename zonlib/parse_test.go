@@ -119,6 +119,7 @@ func TestErrors(t *testing.T) {
 		{"surrogate unicode escape", `"\u{d800}"`},
 		{"out of range unicode escape", `"\u{110000}"`},
 		{"out of range char unicode escape", `'\u{110000}'`},
+		{"trailing char after unicode escape", `'\u{d800}x'`},
 		{"unknown bare identifier", "foo"},
 		{"bare undefined", "undefined"},
 		{"function call", "foo()"},

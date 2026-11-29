@@ -49,7 +49,7 @@ zon-edit --file build.zig.zon \
 <details>
     <summary>Example <code>build.zig.zon</code></summary>
 
-    ```zig
+    ~~~zig
     .{
         .name = .toolbox,
         .version = "1.2.0",
@@ -65,7 +65,7 @@ zon-edit --file build.zig.zon \
         },
         .paths = .{ "build.zig", "build.zig.zon", "src", "LICENSE" },
     }
-  ```
+    ~~~
 
 </details>
 

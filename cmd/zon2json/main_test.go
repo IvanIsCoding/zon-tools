@@ -28,18 +28,14 @@ func TestLosslessDocument(t *testing.T) {
 		if code := run(args, strings.NewReader(src), &out, &diag); code != 0 {
 			t.Fatal(code, diag.String())
 		}
-		var doc struct {
-			Source string
-			Root   any
-		}
-		var expected any
-		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		var got, expected any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal([]byte(want), &expected); err != nil {
 			t.Fatal(err)
 		}
-		if doc.Source != src || !reflect.DeepEqual(doc.Root, expected) {
+		if !reflect.DeepEqual(got, expected) {
 			t.Fatal(out.String())
 		}
 	}

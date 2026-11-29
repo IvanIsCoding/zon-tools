@@ -10,7 +10,7 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"github.com/IvanIsCoding/go-zon/pkg/zon"
+	"github.com/IvanIsCoding/zon2json-go/pkg/zon"
 )
 
 func main() {
@@ -49,20 +49,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "zon2json: %s: %v\n", path, err)
 		return 1
 	}
-	output := document{
-		Source: string(src),
-		Root:   encode(v),
-	}
-	if err := json.NewEncoder(stdout).Encode(output); err != nil {
+	if err := json.NewEncoder(stdout).Encode(encode(v)); err != nil {
 		fmt.Fprintln(stderr, "zon2json:", err)
 		return 1
 	}
 	return 0
-}
-
-type document struct {
-	Source string `json:"source"`
-	Root   node   `json:"root"`
 }
 
 type node struct {

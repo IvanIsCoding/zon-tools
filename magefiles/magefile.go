@@ -16,7 +16,7 @@ import (
 	"golang.org/x/tools/cover"
 )
 
-const modulePrefix = "github.com/IvanIsCoding/go-zon/"
+const modulePrefix = "github.com/IvanIsCoding/zon2json-go/"
 
 func run(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
@@ -81,7 +81,7 @@ func excludeFromCoverage(fileName string) bool {
 }
 
 func runCover(outPath string) error {
-	tmp, err := os.CreateTemp("", "go-zon-cover-*.out")
+	tmp, err := os.CreateTemp("", "zon2json-go-cover-*.out")
 	if err != nil {
 		return err
 	}

@@ -22,6 +22,53 @@ go install github.com/IvanIsCoding/zon-tools/cmd/zonq@latest
 
 `zonq` is a tool to query Zon files. It is inspired by [`jq`](https://jqlang.org/) and [`gojq`](https://github.com/itchyny/gojq). It can query Zon files and output results in Zon, JSON, and raw strings.
 
+## Quick Start
+
+Query a `build.zig.zon` with `zonq`:
+
+```sh
+zonq --format=plain '.name' build.zig.zon
+# Outputs: toolbox
+```
+
+Edit a `build.zig.zon` in place with `zon-edit`:
+
+```sh
+zon-edit --file build.zig.zon \
+    remove '.dependencies.@"wire-format".lazy'
+```
+
+With the `--then` keyword, you can perform multiple steps in a single command:
+
+```sh
+zon-edit --file build.zig.zon \
+      set .version '"1.3.0"' \
+      --then set .minimum_zig_version '"0.17.1"'
+```
+
+<details>
+    <summary>Example <code>build.zig.zon</code></summary>
+
+    ```zig
+    .{
+        .name = .toolbox,
+        .version = "1.2.0",
+        .fingerprint = 0xe193afc6b40ee46b,
+        .minimum_zig_version = "0.16.0",
+        .dependencies = .{
+            // Comments and formatting are preserved by zon-edit.
+            .@"wire-format" = .{
+                .url = "https://example.org/codec/archive/v0.0.0.tar.gz",
+                .hash = "codec-0.0.0-f1TsMLQ9AADsNCjypLj2ndLsvcSlAdPsdaosll7LmJoD",
+                .lazy = true,
+            },
+        },
+        .paths = .{ "build.zig", "build.zig.zon", "src", "LICENSE" },
+    }
+  ```
+
+</details>
+
 ## Library
 
 The library that powers `zon-edit` and `zonq` is called `zonlib`. It is provided separately in this repository as well.

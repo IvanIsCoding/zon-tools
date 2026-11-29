@@ -1,0 +1,62 @@
+.{
+    .name = .workbench,
+    .version = "2.0.0-dev",
+    .paths = .{""},
+    .fingerprint = 0x3b91c4e2a7085f12,
+    // Keep minimum version aligned with CI and packaging scripts.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // Local workspace packages
+        .core_bridge = .{ .path = "./pkg/core-bridge" },
+        .ephemeris = .{
+            // Transitive dependency pinned to an internal mirror so offline
+            // builds do not fetch upstream git revisions.
+            .url = "https://packages.example.invalid/ephemeris-0123456789abcdef.tar.gz",
+            .hash = "ephemeris-0.4.0-AAAABBBBCCCCDDDDEEEEFFFF00001111222233334444",
+            .lazy = true,
+        },
+
+        // Zig libraries
+        .time_scales = .{
+            // Eager remote dependency without .lazy
+            .url = "https://packages.example.invalid/time_scales-1.2.0.tar.gz",
+            .hash = "time_scales-1.2.0-1111222233334444555566667777888899990000aaaa",
+        },
+        .sky_projection = .{
+            .url = "https://packages.example.invalid/sky_projection-0.9.0-dev.tar.zst",
+            .hash = "sky_projection-0.9.0-dev-bbbbccccddddeeeeffff000011112222333344445555",
+            .lazy = true,
+        },
+        .@"spectral-data" = .{
+            .url = "https://packages.example.invalid/spectral_data-0.3.1.tgz",
+            .hash = "spectral_data-0.3.1-ccccddddeeeeffff0000111122223333444455556666",
+            .lazy = true,
+        },
+
+        // Bundled C libraries (lazy local paths)
+        .fits_reader = .{ .path = "./pkg/fits-reader", .lazy = true },
+        .optics_sim = .{ .path = "./pkg/optics-sim", .lazy = true },
+        .sensor_cal = .{ .path = "./pkg/sensor-cal", .lazy = true },
+
+        // Non-Zig data tarballs (N-V-* hashes)
+        .star_catalog = .{
+            .url = "https://packages.example.invalid/StarCatalog-1.0.0.tar.gz",
+            .hash = "N-V-__8AAExampleHash0000111122223333444455556666",
+            .lazy = true,
+        },
+        .constellation_maps = .{
+            .url = "https://packages.example.invalid/constellations-2026-11-28.tgz",
+            .hash = "N-V-__8AAExampleHash777788889999aaaabbbbccccdddd",
+            .lazy = true,
+        },
+
+        // Hardware SDKs (eager local paths)
+        .mount_sdk = .{ .path = "./pkg/mount-sdk" },
+    },
+    // Packager metadata ignored by Zig's build system.
+    .third_party = .{
+        .{ .name = "constellation_maps", .license = "MIT" },
+        .{ .name = "spectral-data", .license = "MIT AND CC-BY-4.0" },
+        .{ .name = "star_catalog", .license = "CC0-1.0" },
+    },
+}

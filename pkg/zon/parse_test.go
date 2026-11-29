@@ -215,6 +215,53 @@ func TestManifestConsumer(t *testing.T) {
 	}
 }
 
+func TestRichManifest(t *testing.T) {
+	m := readManifest(t, filepath.Join("../../testdata", "valid", "manifests", "workbench"))
+	if field(t, m, "name", zon.Enum).Text != "workbench" ||
+		field(t, m, "version", zon.String).Text != "2.0.0-dev" ||
+		field(t, m, "minimum_zig_version", zon.String).Text != "0.17.1" ||
+		field(t, m, "fingerprint", zon.Integer).Int.Text(16) != "3b91c4e2a7085f12" {
+		t.Fatal("unexpected workbench metadata")
+	}
+	paths := field(t, m, "paths", zon.Array).Elements
+	if len(paths) != 1 || paths[0].Kind != zon.String || paths[0].Text != "" {
+		t.Fatalf("unexpected paths: %+v", paths)
+	}
+
+	deps := field(t, m, "dependencies", zon.Object)
+	if len(deps.Fields) != 11 {
+		t.Fatalf("got %d dependencies, want 11", len(deps.Fields))
+	}
+	eagerLocal := field(t, deps, "core_bridge", zon.Object)
+	if field(t, eagerLocal, "path", zon.String).Text != "./pkg/core-bridge" {
+		t.Fatal("unexpected core_bridge path")
+	}
+	if _, ok := eagerLocal.Lookup("lazy"); ok {
+		t.Fatal("expected core_bridge to omit lazy")
+	}
+	lazyLocal := field(t, deps, "fits_reader", zon.Object)
+	if field(t, lazyLocal, "path", zon.String).Text != "./pkg/fits-reader" || !field(t, lazyLocal, "lazy", zon.Boolean).Bool {
+		t.Fatal("unexpected fits_reader dependency")
+	}
+	quotedDep := field(t, deps, "spectral-data", zon.Object)
+	if !strings.HasSuffix(field(t, quotedDep, "url", zon.String).Text, ".tgz") {
+		t.Fatal("unexpected spectral-data url")
+	}
+	assetDep := field(t, deps, "star_catalog", zon.Object)
+	if !strings.HasPrefix(field(t, assetDep, "hash", zon.String).Text, "N-V-") {
+		t.Fatal("unexpected star_catalog hash")
+	}
+
+	thirdParty := field(t, m, "third_party", zon.Array).Elements
+	if len(thirdParty) != 3 {
+		t.Fatalf("got %d third_party entries, want 3", len(thirdParty))
+	}
+	if field(t, thirdParty[1], "name", zon.String).Text != "spectral-data" ||
+		field(t, thirdParty[1], "license", zon.String).Text != "MIT AND CC-BY-4.0" {
+		t.Fatalf("unexpected third_party[1]: %+v", thirdParty[1])
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{"", ".{.foo=.{1,2}}", `"\xFF"`, "λ"} {
 		f.Add([]byte(s))

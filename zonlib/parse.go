@@ -1,4 +1,4 @@
-package zon
+package zonlib
 
 import (
 	"bytes"
@@ -9,7 +9,14 @@ import (
 
 // Parse reads exactly one ZON value, including surrounding whitespace and comments.
 func Parse(src []byte) (Value, error) {
+	return parse(src, nil)
+}
+
+func parse(src []byte, doc *Document) (Value, error) {
 	source := string(src)
+	if doc != nil {
+		doc.Source = source
+	}
 	offsets, err := runeOffsets(src, source)
 	if err != nil {
 		return Value{}, err
@@ -24,7 +31,7 @@ func Parse(src []byte) (Value, error) {
 		}
 		return Value{}, diagnostic(src, offset, "expected a ZON value, delimiter, or end of input")
 	}
-	return reduceTree(src, source, offsets, p.tree)
+	return reduceTree(src, source, offsets, p.tree, doc)
 }
 
 // runeOffsets validates UTF-8 and maps each rune index in source to its byte offset.
@@ -50,7 +57,7 @@ type parsedName struct {
 // reduceTree folds the PEG parser's postorder token stream into a root Value.
 // Each completed aggregate consumes the contiguous suffix of children whose
 // spans fall inside its braces.
-func reduceTree(src []byte, source string, offsets []int, tree []token32) (Value, error) {
+func reduceTree(src []byte, source string, offsets []int, tree []token32, doc *Document) (Value, error) {
 	var values []Field
 	var names []parsedName
 	var lines []string
@@ -62,6 +69,10 @@ func reduceTree(src []byte, source string, offsets []int, tree []token32) (Value
 		raw := source[span.Start:span.End]
 		var err error
 		switch tok.pegRule {
+		case ruleComment:
+			if doc != nil {
+				doc.Comments = append(doc.Comments, span)
+			}
 		case ruleName:
 			var name string
 			name, err = parseName(raw)
@@ -70,6 +81,9 @@ func reduceTree(src []byte, source string, offsets []int, tree []token32) (Value
 			completed = Value{Kind: Enum, Text: names[len(names)-1].text}
 			names = names[:len(names)-1]
 		case ruleField:
+			if doc != nil {
+				doc.FieldStarts[values[len(values)-1].Value.Span.Start] = span.Start
+			}
 			lastName := names[len(names)-1]
 			names = names[:len(names)-1]
 			i := len(values) - 1

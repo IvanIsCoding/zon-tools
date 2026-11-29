@@ -1,4 +1,4 @@
-package zon_test
+package zonlib_test
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/IvanIsCoding/zon2json-go/internal/testcorpus"
-	"github.com/IvanIsCoding/zon2json-go/pkg/zon"
+	zon "github.com/IvanIsCoding/zon2json-go/zonlib"
 )
 
 func parse(t *testing.T, src string) zon.Value {
@@ -164,7 +164,7 @@ func field(t *testing.T, object zon.Value, key string, kind zon.Kind) zon.Value 
 }
 
 func TestManifestConsumer(t *testing.T) {
-	base := filepath.Join("../../testdata", "valid", "manifests")
+	base := filepath.Join("../testdata", "valid", "manifests")
 	root := filepath.Join(base, "toolbox")
 	app := readManifest(t, root)
 	if field(t, app, "name", zon.Enum).Text != "toolbox" ||
@@ -216,7 +216,7 @@ func TestManifestConsumer(t *testing.T) {
 }
 
 func TestRichManifest(t *testing.T) {
-	m := readManifest(t, filepath.Join("../../testdata", "valid", "manifests", "workbench"))
+	m := readManifest(t, filepath.Join("../testdata", "valid", "manifests", "workbench"))
 	if field(t, m, "name", zon.Enum).Text != "workbench" ||
 		field(t, m, "version", zon.String).Text != "2.0.0-dev" ||
 		field(t, m, "minimum_zig_version", zon.String).Text != "0.17.1" ||
@@ -299,7 +299,7 @@ func checkValueInvariants(t *testing.T, v zon.Value, bounds zon.Span) {
 }
 
 func TestConformanceCorpus(t *testing.T) {
-	testcorpus.Run(t, "../../testdata", func(t *testing.T, src []byte, valid bool) {
+	testcorpus.Run(t, "../testdata", func(t *testing.T, src []byte, valid bool) {
 		_, err := zon.Parse(src)
 		if (err == nil) != valid {
 			t.Fatalf("want valid=%t, parse error=%v", valid, err)

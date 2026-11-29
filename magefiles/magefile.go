@@ -54,7 +54,7 @@ func Generate() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile("pkg/zon/parser_generated.go", src, 0644)
+	return os.WriteFile("zonlib/parser_generated.go", src, 0644)
 }
 
 // Oracle builds the pinned Zig Wasm guest and compares it with the Go parser.

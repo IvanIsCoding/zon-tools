@@ -1,4 +1,4 @@
-package zon
+package zonlib
 
 import (
 	"errors"

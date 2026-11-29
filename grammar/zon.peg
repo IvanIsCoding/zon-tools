@@ -3,7 +3,7 @@
 # ZON subset of the Zig grammar. Upstream references for the 0.17.1 oracle:
 # https://codeberg.org/ziglang/zig/src/tag/0.17.1/doc/langref/grammar.peg
 # https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/zig/ZonGen.zig
-package zon
+package zonlib
 
 type parser Peg {
 }

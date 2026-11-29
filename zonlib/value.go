@@ -1,5 +1,5 @@
-// Package zon parses Zig Object Notation.
-package zon
+// Package zonlib parses Zig Object Notation.
+package zonlib
 
 import (
 	"fmt"

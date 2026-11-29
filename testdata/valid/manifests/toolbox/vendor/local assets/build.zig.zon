@@ -1,0 +1,6 @@
+.{
+    .name = .assets,
+    .version = "0.1.0",
+    .fingerprint = 0x79d17d8e01234567,
+    .paths = .{ "" },
+}

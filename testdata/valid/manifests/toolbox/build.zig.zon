@@ -1,0 +1,16 @@
+.{
+    .name = .toolbox,
+    .version = "1.2.0",
+    .fingerprint = 0xe193afc6b40ee46b,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // The dependency alias differs from the checkout's package name.
+        .@"wire-format" = .{
+            .url = "https://example.org/codec/archive/v0.0.0.tar.gz",
+            .hash = "codec-0.0.0-f1TsMLQ9AADsNCjypLj2ndLsvcSlAdPsdaosll7LmJoD",
+            .lazy = true,
+        },
+        .assets = .{ .path = "vendor/local assets" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "vendor/local assets", "LICENSE" },
+}

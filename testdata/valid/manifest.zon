@@ -1,0 +1,1 @@
+.{ .name = .hello, .dependencies = .{ .@"my-lib" = .{ .path = "../foo" } }, .fingerprint = 0xfeed_face_dead_beef, }

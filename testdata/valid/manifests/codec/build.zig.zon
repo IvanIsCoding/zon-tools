@@ -1,0 +1,8 @@
+.{
+    .name = .codec,
+    .version = "0.0.0",
+    .fingerprint = 0xf81ad12930ec547f,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: Zig contributors
+# ZON subset of the Zig grammar. Upstream references for the 0.17.1 oracle:
+# https://codeberg.org/ziglang/zig/src/tag/0.17.1/doc/langref/grammar.peg
+# https://codeberg.org/ziglang/zig/src/tag/0.17.1/lib/std/zig/ZonGen.zig
+package zon
+
+type parser Peg {
+}
+
+Document <- '﻿'? Skip Value Skip !.
+Value <- &{depth < 1024} (Aggregate / Enum / Negative / Number / String / Lines / Character / Word)
+Aggregate <- '.' Skip '{' Skip (Fields / Items)? '}'
+Fields <- Field (Skip ',' Skip Field)* Skip ','? Skip
+Field <- '.' Skip Name Skip '=' Skip Value
+Items <- Value (Skip ',' Skip Value)* Skip ','? Skip
+Enum <- '.' Skip Name
+Name <- '@' String / Word
+Word <- [A-Za-z_] [A-Za-z_0-9]*
+Negative <- '-' Skip (Number / Infinity)
+Infinity <- 'inf'
+Number <- [0-9] ([eEpP] ('+' / '-')? / [A-Za-z_0-9.])*
+String <- '"' (Escape / !('"' / Control) .)* '"'
+Character <- '\'' (Escape / !('\'' / Control) .)* '\''
+Escape <- '\\' !Control .
+Control <- [\000-\037\177]
+Lines <- Line (Skip Line)*
+Line <- '\\\\' (!Control .)* LineEnd
+Skip <- ([ \t\r\n] / Comment)*
+Comment <- ('////' / '//' ![!/]) (!Control .)* LineEnd
+LineEnd <- &('\r\n' / '\n' / !.)

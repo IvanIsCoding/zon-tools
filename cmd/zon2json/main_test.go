@@ -1,0 +1,54 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestLosslessDocument(t *testing.T) {
+	src := "// comment\r\n" + `.{.kind=.{null,false,'x',120,"x",.x,9007199254740993,-0.0,nan,inf,-inf,.{}},.@"\xff"="\xff\x00"}` + "\n"
+	const want = `{"kind":"object","value":[{"name":"kind","value":{"kind":"array","value":[
+	{"kind":"null","value":null},{"kind":"bool","value":false},{"kind":"character","value":120},
+	{"kind":"integer","value":"120"},{"kind":"string","value":"x"},{"kind":"enum","value":"x"},
+	{"kind":"integer","value":"9007199254740993"},{"kind":"float","value":"-0.0"},
+	{"kind":"float","value":"nan"},{"kind":"float","value":"inf"},{"kind":"float","value":"-inf"},
+	{"kind":"empty","value":null}]}},{"name":{"base64":"/w=="},"value":{"kind":"string","value":{"base64":"/wA="}}}]}`
+	path := filepath.Join(t.TempDir(), "build.zig.zon")
+	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"-"}, {path}} {
+		var out, diag bytes.Buffer
+		if code := run(args, strings.NewReader(src), &out, &diag); code != 0 {
+			t.Fatal(code, diag.String())
+		}
+		var doc struct {
+			Source string
+			Root   any
+		}
+		var expected any
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Source != src || !reflect.DeepEqual(doc.Root, expected) {
+			t.Fatal(out.String())
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	for _, args := range [][]string{nil, {"absent.zon"}, {"one", "two"}} {
+		var out, diag bytes.Buffer
+		if code := run(args, strings.NewReader(".{"), &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatalf("%q: code=%d stdout=%q stderr=%q", args, code, out.String(), diag.String())
+		}
+	}
+}

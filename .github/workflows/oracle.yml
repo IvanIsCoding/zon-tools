@@ -23,4 +23,8 @@ jobs:
             zig = "0.17.1"
             "go:github.com/magefile/mage" = "1.15.0"
 
-      - run: mage oracle
+      - name: Run Go vet and tests
+        run: mage vet && mage test
+
+      - name: Run Zig oracle tests
+        run: mage oracle

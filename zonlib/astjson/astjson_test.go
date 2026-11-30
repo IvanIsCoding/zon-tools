@@ -135,3 +135,97 @@ func TestQueryKeys(t *testing.T) {
 		t.Fatalf("scalar keys: got %v", err)
 	}
 }
+
+func TestQueryToEntries(t *testing.T) {
+	v, err := zon.Parse([]byte(`.{ .@"\xff" = 1, .a = .blue }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := CompileQuery("to_entries[]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.Select(v)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("object to_entries[]: got %v, %v", got, err)
+	}
+	want := []string{
+		`{"kind":"object","value":[{"name":"key","value":{"kind":"string","value":{"base64":"/w=="}}},{"name":"value","value":{"kind":"integer","value":"1"}}]}`,
+		`{"kind":"object","value":[{"name":"key","value":{"kind":"string","value":"a"}},{"name":"value","value":{"kind":"enum","value":"blue"}}]}`,
+	}
+	for i := range want {
+		if string(got[i]) != want[i] {
+			t.Errorf("entry[%d]: got %s, want %s", i, got[i], want[i])
+		}
+	}
+
+	arr, err := zon.Parse([]byte(`.{ "x" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = q.Select(arr)
+	if err != nil || len(got) != 1 || string(got[0]) != `{"kind":"object","value":[{"name":"key","value":{"kind":"integer","value":"0"}},{"name":"value","value":{"kind":"string","value":"x"}}]}` {
+		t.Fatalf("array to_entries[]: got %v, %v", got, err)
+	}
+
+	empty, err := zon.Parse([]byte(".{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := q.Select(empty); err != nil || len(res) != 0 {
+		t.Fatalf("empty to_entries[]: got %v, %v", res, err)
+	}
+
+	scalar, err := zon.Parse([]byte("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Select(scalar); err == nil || !strings.Contains(err.Error(), "cannot convert null to entries") {
+		t.Fatalf("scalar to_entries: got %v", err)
+	}
+}
+
+func TestQueryCollect(t *testing.T) {
+	if _, err := CompileQuery("[.x | length]"); err == nil {
+		t.Fatal("CompileQuery accepted unsupported inner filter in [...]")
+	}
+	v, err := zon.Parse([]byte(`.{ .a = 1, .b = 2 }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		filter string
+		want   string
+	}{
+		{"[]", `{"kind":"empty","value":null}`},
+		{"[.[]]", `{"kind":"array","value":[{"kind":"integer","value":"1"},{"kind":"integer","value":"2"}]}`},
+		{"[.[]][1]", `{"kind":"integer","value":"2"}`},
+	} {
+		q, err := CompileQuery(tc.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filter, err)
+		}
+		got, err := q.Select(v)
+		if err != nil || len(got) != 1 || string(got[0]) != tc.want {
+			t.Fatalf("%s: got %v, %v; want %s", tc.filter, got, err, tc.want)
+		}
+	}
+	empty, err := zon.Parse([]byte(".{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := CompileQuery("[.[]]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := q.Select(empty); err != nil || len(got) != 1 || string(got[0]) != `{"kind":"empty","value":null}` {
+		t.Fatalf("empty [.[]]: got %v, %v", got, err)
+	}
+	scalar, err := zon.Parse([]byte("1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Select(scalar); err == nil {
+		t.Fatal("[.[]] on scalar succeeded, want error")
+	}
+}

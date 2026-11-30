@@ -25,16 +25,19 @@ const (
 	iterate
 	keysSorted
 	keysUnsorted
+	toEntries
+	collect
 )
 
 type selection struct {
 	op    operation
 	name  string
 	index uint64
+	sub   *Query
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
-// keys, keys_unsorted, and pipes.
+// array construction ([...]), keys, keys_unsorted, to_entries, and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -71,6 +74,15 @@ func (q *Query) compile(ast *gojq.Query) error {
 		if err := q.addIndex(t.Index); err != nil {
 			return err
 		}
+	case gojq.TermTypeArray:
+		var sub *Query
+		if t.Array.Query != nil {
+			sub = new(Query)
+			if err := sub.compile(t.Array.Query); err != nil {
+				return err
+			}
+		}
+		q.steps = append(q.steps, selection{op: collect, sub: sub})
 	case gojq.TermTypeFunc:
 		if len(t.Func.Args) != 0 {
 			return fmt.Errorf("unsupported filter: %s", t)
@@ -80,6 +92,8 @@ func (q *Query) compile(ast *gojq.Query) error {
 			q.steps = append(q.steps, selection{op: keysSorted})
 		case "keys_unsorted":
 			q.steps = append(q.steps, selection{op: keysUnsorted})
+		case "to_entries":
+			q.steps = append(q.steps, selection{op: toEntries})
 		default:
 			return fmt.Errorf("unsupported filter: %s", t)
 		}
@@ -134,6 +148,22 @@ func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	current, err := q.eval(root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]json.RawMessage, len(current))
+	for i, n := range current {
+		data, err := json.Marshal(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = data
+	}
+	return out, nil
+}
+
+func (q *Query) eval(root node) ([]node, error) {
 	current := []node{root}
 	for _, step := range q.steps {
 		var next []node
@@ -146,15 +176,7 @@ func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
 		}
 		current = next
 	}
-	out := make([]json.RawMessage, len(current))
-	for i, n := range current {
-		data, err := json.Marshal(n)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = data
-	}
-	return out, nil
+	return current, nil
 }
 
 func (s selection) apply(n node, out []node) ([]node, error) {
@@ -225,6 +247,51 @@ func (s selection) apply(n node, out []node) ([]node, error) {
 		default:
 			return nil, fmt.Errorf("cannot get keys of %s", n.Kind)
 		}
+	case toEntries:
+		switch n.Kind {
+		case zon.Empty:
+			return append(out, node{Kind: zon.Empty}), nil
+		case zon.Array:
+			elems := n.Value.([]node)
+			items := make([]node, len(elems))
+			for i, elem := range elems {
+				items[i] = node{
+					Kind: zon.Object,
+					Value: []field{
+						{Name: "key", Value: node{Kind: zon.Integer, Value: strconv.Itoa(i)}},
+						{Name: "value", Value: elem},
+					},
+				}
+			}
+			return append(out, node{Kind: zon.Array, Value: items}), nil
+		case zon.Object:
+			fields := n.Value.([]field)
+			items := make([]node, len(fields))
+			for i, f := range fields {
+				items[i] = node{
+					Kind: zon.Object,
+					Value: []field{
+						{Name: "key", Value: node{Kind: zon.String, Value: f.Name}},
+						{Name: "value", Value: f.Value},
+					},
+				}
+			}
+			return append(out, node{Kind: zon.Array, Value: items}), nil
+		default:
+			return nil, fmt.Errorf("cannot convert %s to entries", n.Kind)
+		}
+	case collect:
+		if s.sub == nil {
+			return append(out, node{Kind: zon.Empty}), nil
+		}
+		items, err := s.sub.eval(n)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return append(out, node{Kind: zon.Empty}), nil
+		}
+		return append(out, node{Kind: zon.Array, Value: items}), nil
 	}
 	return append(out, missing), nil
 }

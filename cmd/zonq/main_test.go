@@ -184,6 +184,10 @@ func TestFormatsAndKeys(t *testing.T) {
 		{"format raw explicit", []string{"--format=raw", ".version", file}, "", "1.2.0\n"},
 		{"keys_unsorted", []string{"-r", ".dependencies | keys_unsorted[]", file}, "", "wire-format\nassets\n"},
 		{"keys sorted", []string{"-r", ".dependencies | keys[]", file}, "", "assets\nwire-format\n"},
+		{"to_entries key", []string{"-r", ".dependencies | to_entries[] | .key", file}, "", "wire-format\nassets\n"},
+		{"to_entries value url", []string{"-r", ".dependencies | to_entries[] | .value.url", file}, "", "https://example.org/codec/archive/v0.0.0.tar.gz\nnull\n"},
+		{"collect array", []string{"[.dependencies[] | .url]", file}, "", ".{ \"https://example.org/codec/archive/v0.0.0.tar.gz\", null }\n"},
+		{"collect empty", []string{"[.[]]"}, ".{}", ".{}\n"},
 		{"ident keys", []string{"--format=ident", ".dependencies | keys_unsorted[]", file}, "", "@\"wire-format\"\nassets\n"},
 		{"ident keyword enum", []string{"--format=ident", "."}, `.@"if"`, "@\"if\"\n"},
 	} {

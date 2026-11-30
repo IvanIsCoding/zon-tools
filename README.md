@@ -5,7 +5,7 @@ This repository contains tools for working with Zig Object Notation files (`.zon
 The tools and the library are written in Go on purpose. While using Zig's built-in support
 for Zon would have simplified the project, it introduces a dependency on Zig. Because `zon-tools`
 is conceptually intended for Zig build systems (a.k.a. mutating `build.zig.zon`), that can potentially
-became a circular dependency so Go came to break the cycle.
+become a circular dependency so Go came to break the cycle.
 
 ## Main tools
 
@@ -48,9 +48,7 @@ zon-edit --file build.zig.zon \
 
 <details>
     <summary>Example <code>build.zig.zon</code></summary>
-
-    ~~~zig
-    .{
+    <pre><code>.{
         .name = .toolbox,
         .version = "1.2.0",
         .fingerprint = 0xe193afc6b40ee46b,
@@ -64,9 +62,7 @@ zon-edit --file build.zig.zon \
             },
         },
         .paths = .{ "build.zig", "build.zig.zon", "src", "LICENSE" },
-    }
-    ~~~
-
+    }</code></pre>
 </details>
 
 ## Library
@@ -77,7 +73,7 @@ The library that powers `zon-edit` and `zonq` is called `zonlib`. It is provided
 
 ## Internal Tools
 
-In addition to `zon-edit` and `zonq`, two CLIs are avaialble: `zon2json` and `astjson2zon`.
+In addition to `zon-edit` and `zonq`, two CLIs are available: `zon2json` and `astjson2zon`.
 
 `zon2json` does what its names implies: it can convert Zon to JSON, but with the catch that it includes the types of the Zon nodes. Not every Zon value can be represented as JSON, so this was done to prevent losing information.
 

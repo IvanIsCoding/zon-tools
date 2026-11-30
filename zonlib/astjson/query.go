@@ -27,17 +27,25 @@ const (
 	keysUnsorted
 	toEntries
 	collect
+	buildObject
 )
 
-type selection struct {
-	op    operation
+type objectField struct {
 	name  string
-	index uint64
-	sub   *Query
+	query *Query
+}
+
+type selection struct {
+	op     operation
+	name   string
+	index  uint64
+	sub    *Query
+	fields []objectField
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
-// array construction ([...]), keys, keys_unsorted, to_entries, and pipes.
+// array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
+// and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -83,6 +91,10 @@ func (q *Query) compile(ast *gojq.Query) error {
 			}
 		}
 		q.steps = append(q.steps, selection{op: collect, sub: sub})
+	case gojq.TermTypeObject:
+		if err := q.addObject(t.Object); err != nil {
+			return err
+		}
 	case gojq.TermTypeFunc:
 		if len(t.Func.Args) != 0 {
 			return fmt.Errorf("unsupported filter: %s", t)
@@ -138,6 +150,36 @@ func (q *Query) addIndex(idx *gojq.Index) error {
 		return fmt.Errorf("unsupported filter index: %s", idx)
 	}
 	q.steps = append(q.steps, step)
+	return nil
+}
+
+func (q *Query) addObject(obj *gojq.Object) error {
+	seen := make(map[string]bool, len(obj.KeyVals))
+	fields := make([]objectField, 0, len(obj.KeyVals))
+	for _, kv := range obj.KeyVals {
+		var name string
+		switch {
+		case kv.Key != "" && !strings.HasPrefix(kv.Key, "$"):
+			name = kv.Key
+		case kv.KeyString != nil && kv.KeyString.Queries == nil:
+			name = kv.KeyString.Str
+		default:
+			return fmt.Errorf("unsupported filter object key: %s", kv)
+		}
+		if !validName(name) || seen[name] {
+			return fmt.Errorf("invalid or duplicate object key %q", name)
+		}
+		seen[name] = true
+		sub := &Query{steps: []selection{{op: fieldLookup, name: name}}}
+		if kv.Val != nil {
+			sub = new(Query)
+			if err := sub.compile(kv.Val); err != nil {
+				return err
+			}
+		}
+		fields = append(fields, objectField{name: name, query: sub})
+	}
+	q.steps = append(q.steps, selection{op: buildObject, fields: fields})
 	return nil
 }
 
@@ -292,6 +334,22 @@ func (s selection) apply(n node, out []node) ([]node, error) {
 			return append(out, node{Kind: zon.Empty}), nil
 		}
 		return append(out, node{Kind: zon.Array, Value: items}), nil
+	case buildObject:
+		if len(s.fields) == 0 {
+			return append(out, node{Kind: zon.Empty}), nil
+		}
+		fields := make([]field, len(s.fields))
+		for i, f := range s.fields {
+			vals, err := f.query.eval(n)
+			if err != nil {
+				return nil, err
+			}
+			if len(vals) != 1 {
+				return nil, fmt.Errorf("object field %q produced %d values (expected 1)", f.name, len(vals))
+			}
+			fields[i] = field{Name: f.name, Value: vals[0]}
+		}
+		return append(out, node{Kind: zon.Object, Value: fields}), nil
 	}
 	return append(out, missing), nil
 }

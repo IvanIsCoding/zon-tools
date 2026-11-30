@@ -188,6 +188,8 @@ func TestFormatsAndKeys(t *testing.T) {
 		{"to_entries value url", []string{"-r", ".dependencies | to_entries[] | .value.url", file}, "", "https://example.org/codec/archive/v0.0.0.tar.gz\nnull\n"},
 		{"collect array", []string{"[.dependencies[] | .url]", file}, "", ".{ \"https://example.org/codec/archive/v0.0.0.tar.gz\", null }\n"},
 		{"collect empty", []string{"[.[]]"}, ".{}", ".{}\n"},
+		{"object reshape", []string{"{ name, version }", file}, "", ".{\n    .name = .toolbox,\n    .version = \"1.2.0\",\n}\n"},
+		{"object dep urls", []string{"[.dependencies | to_entries[] | { dep: .key, url: .value.url }]", file}, "", ".{ .{\n    .dep = \"wire-format\",\n    .url = \"https://example.org/codec/archive/v0.0.0.tar.gz\",\n}, .{\n    .dep = \"assets\",\n    .url = null,\n} }\n"},
 		{"ident keys", []string{"--format=ident", ".dependencies | keys_unsorted[]", file}, "", "@\"wire-format\"\nassets\n"},
 		{"ident keyword enum", []string{"--format=ident", "."}, `.@"if"`, "@\"if\"\n"},
 	} {

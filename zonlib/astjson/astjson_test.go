@@ -229,3 +229,56 @@ func TestQueryCollect(t *testing.T) {
 		t.Fatal("[.[]] on scalar succeeded, want error")
 	}
 }
+
+func TestQueryBuildObject(t *testing.T) {
+	for _, bad := range []string{
+		`{ (.a): 1 }`,
+		`{ $a }`,
+		`{ "a\(.)": .a }`,
+		`{ "": .a }`,
+		`{ a: .a, a: .b }`,
+		`{ a: (.a | length) }`,
+	} {
+		if _, err := CompileQuery(bad); err == nil {
+			t.Errorf("CompileQuery(%q) succeeded, want error", bad)
+		}
+	}
+
+	v, err := zon.Parse([]byte(`.{ .name = .toolbox, .version = "1.2.0", .@"wire-format" = true, .xs = .{ 1, 2 } }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		filter string
+		want   string
+	}{
+		{"{}", `{"kind":"empty","value":null}`},
+		{`{ name, "wire-format", ver: .version }`, `{"kind":"object","value":[{"name":"name","value":{"kind":"enum","value":"toolbox"}},{"name":"wire-format","value":{"kind":"bool","value":true}},{"name":"ver","value":{"kind":"string","value":"1.2.0"}}]}`},
+		{`{ a: .xs } | .a[1]`, `{"kind":"integer","value":"2"}`},
+	} {
+		q, err := CompileQuery(tc.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filter, err)
+		}
+		got, err := q.Select(v)
+		if err != nil || len(got) != 1 || string(got[0]) != tc.want {
+			t.Fatalf("%s: got %v, %v; want %s", tc.filter, got, err, tc.want)
+		}
+	}
+
+	multi, err := CompileQuery(`{ x: .xs[] }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := multi.Select(v); err == nil || !strings.Contains(err.Error(), "produced 2 values") {
+		t.Fatalf("multi-value field: got %v", err)
+	}
+
+	badEval, err := CompileQuery(`{ x: .name[] }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := badEval.Select(v); err == nil {
+		t.Fatal("object field eval error succeeded, want error")
+	}
+}

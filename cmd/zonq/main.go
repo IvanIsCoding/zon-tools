@@ -27,11 +27,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var exitStatus bool
 	flags.BoolVar(&exitStatus, "exit-status", false, "exit 0 for a truthy last result, 1 for false or null, 4 for no results, 2 for usage or filter errors, and 5 for processing errors")
 	flags.BoolVar(&exitStatus, "e", false, "alias for --exit-status")
+	var nullOutput bool
+	flags.BoolVar(&nullOutput, "null-output", false, "terminate each result with NUL (rejects embedded NUL bytes in rendered output)")
+	flags.BoolVar(&nullOutput, "0", false, "alias for --null-output")
 	var raw bool
 	flags.BoolVar(&raw, "raw-output", false, "shorthand for --format=raw (write selected strings as raw bytes)")
 	flags.BoolVar(&raw, "r", false, "alias for --raw-output")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: zonq [-e | --exit-status] [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
+		fmt.Fprintln(stderr, "Usage: zonq [-0 | --null-output] [-e | --exit-status] [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
 		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  has(key)  select(predicate)  base64decode  hex  optional access (.field?  .[0]?  .[]?)  and pipes (|)`)
 		flags.PrintDefaults()
 	}
@@ -66,9 +69,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		src, err = os.ReadFile(path)
 	}
+	terminator := byte('\n')
+	if nullOutput {
+		terminator = 0
+	}
 	var status int
 	if err == nil {
-		status, err = selectValues(src, q, render, stdout, exitStatus)
+		status, err = selectValues(src, q, render, stdout, exitStatus, terminator)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "zonq: %s: %v\n", path, err)
@@ -121,7 +128,7 @@ func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (func([]by
 	}
 }
 
-func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer, exitStatus bool) (int, error) {
+func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer, exitStatus bool, terminator byte) (int, error) {
 	v, err := zon.Parse(src)
 	if err != nil {
 		return 0, err
@@ -152,8 +159,11 @@ func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, err
 				return 0, err
 			}
 		}
+		if terminator == 0 && bytes.IndexByte(data, 0) >= 0 {
+			return 0, errors.New("rendered result contains a NUL byte with --null-output")
+		}
 		out.Write(data)
-		out.WriteByte('\n')
+		out.WriteByte(terminator)
 	}
 	_, err = out.WriteTo(stdout)
 	return status, err

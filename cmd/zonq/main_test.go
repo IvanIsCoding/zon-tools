@@ -306,3 +306,31 @@ func TestExitStatusWriteFailure(t *testing.T) {
 		t.Fatalf("got %d, stderr %q", code, stderr.String())
 	}
 }
+
+func TestNullOutput(t *testing.T) {
+	for _, tc := range []struct {
+		args         []string
+		src, want    string
+		status       int
+		wantNulError bool
+	}{
+		{[]string{"-0", "-r", ".[]"}, `.{ "a\nb", "", "\xff" }`, "a\nb\x00\x00\xff\x00", 0, false},
+		{[]string{"--null-output", "--format=plain", "."}, ".blue", "blue\x00", 0, false},
+		{[]string{"-0", "--format=ident", "."}, `"wire-format"`, "@\"wire-format\"\x00", 0, false},
+		{[]string{"-0", "."}, `"\x00"`, `"\x00"` + "\x00", 0, false},
+		{[]string{"--json", "-0", "."}, `"\x00"`, `{"kind":"string","value":"\u0000"}` + "\x00", 0, false},
+		{[]string{"-0", "-e", "-r", "."}, `""`, "\x00", 0, false},
+		{[]string{"-0", ".[]"}, ".{}", "", 0, false},
+		{[]string{"-0", "-e", ".[]"}, ".{}", "", 4, false},
+		{[]string{"-0", "-e", "."}, "false", "false\x00", 1, false},
+		{[]string{"-0", "-e", "."}, "null", "null\x00", 1, false},
+		{[]string{"-0", "-r", ".[]"}, `.{ "ok", "a\x00b" }`, "", 1, true},
+		{[]string{"-0", "-e", "--format=plain", ".[]"}, `.{ "ok", "a\x00b" }`, "", 5, true},
+		{[]string{"-r", "."}, `"a\x00b"`, "a\x00b\n", 0, false},
+	} {
+		code, out, diag := invoke(tc.args, tc.src)
+		if code != tc.status || out != tc.want || (diag != "") != tc.wantNulError || tc.wantNulError && !strings.Contains(diag, "NUL byte") {
+			t.Errorf("%v on %q: got %d, stdout %q, stderr %q", tc.args, tc.src, code, out, diag)
+		}
+	}
+}

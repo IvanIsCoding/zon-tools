@@ -30,7 +30,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.BoolVar(&raw, "r", false, "alias for --raw-output")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: zonq [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
-		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  and pipes (|)`)
+		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  base64decode  hex  and pipes (|)`)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

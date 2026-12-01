@@ -71,6 +71,9 @@ func TestSelections(t *testing.T) {
 		src, filter, want string
 		json              bool
 	}{
+		{`"/wA="`, "base64decode", `{"kind":"string","value":{"base64":"/wA="}}` + "\n", true},
+		{`.{ "/wA=", "_wA", "+w", "-w==", "" }`, ".[] | base64decode | hex", "\"ff00\"\n\"ff00\"\n\"fb\"\n\"fb\"\n\"\"\n", false},
+		{`"é"`, "hex", "\"c3a9\"\n", false},
 		{values, ".[]", `{"kind":"enum","value":"blue"}
 {"kind":"integer","value":"900719925474099312345"}
 {"kind":"float","value":"-0x1.fp-3"}
@@ -116,6 +119,9 @@ func TestErrors(t *testing.T) {
 		filter, src, diagnostic string
 		code                    int
 	}{
+		{".[] | base64decode", `.{ "T0s=", "a===" }`, "base64decode", 1},
+		{"base64decode", "42", "base64decode requires a string", 1},
+		{"hex", ".blue", "hex requires a string", 1},
 		{".[", "null", "invalid filter syntax", 2},
 		{".x", "1", `field "x" from integer`, 1},
 		{".[0]", ".blue", "index 0 from enum", 1},

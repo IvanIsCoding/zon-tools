@@ -1,6 +1,8 @@
 package astjson
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +28,8 @@ const (
 	keysSorted
 	keysUnsorted
 	toEntries
+	decodeBase64
+	encodeHex
 	collect
 	buildObject
 )
@@ -45,7 +49,7 @@ type selection struct {
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
-// and pipes.
+// base64decode, hex, and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -104,6 +108,10 @@ func (q *Query) compile(ast *gojq.Query) error {
 			q.steps = append(q.steps, selection{op: keysSorted})
 		case "keys_unsorted":
 			q.steps = append(q.steps, selection{op: keysUnsorted})
+		case "base64decode":
+			q.steps = append(q.steps, selection{op: decodeBase64})
+		case "hex":
+			q.steps = append(q.steps, selection{op: encodeHex})
 		case "to_entries":
 			q.steps = append(q.steps, selection{op: toEntries})
 		default:
@@ -289,6 +297,28 @@ func (s selection) apply(n node, out []node) ([]node, error) {
 		default:
 			return nil, fmt.Errorf("cannot get keys of %s", n.Kind)
 		}
+	case decodeBase64:
+		if n.Kind != zon.String {
+			return nil, fmt.Errorf("base64decode requires a string, got %s", n.Kind)
+		}
+		input := nodeBytes(n.Value)
+		enc := base64.StdEncoding
+		if strings.ContainsAny(input, "-_") {
+			enc = base64.URLEncoding
+		}
+		if !strings.Contains(input, "=") {
+			enc = enc.WithPadding(base64.NoPadding)
+		}
+		decoded, err := enc.DecodeString(input)
+		if err != nil {
+			return nil, fmt.Errorf("base64decode: %w", err)
+		}
+		return append(out, node{Kind: zon.String, Value: byteText(string(decoded))}), nil
+	case encodeHex:
+		if n.Kind != zon.String {
+			return nil, fmt.Errorf("hex requires a string, got %s", n.Kind)
+		}
+		return append(out, node{Kind: zon.String, Value: hex.EncodeToString([]byte(nodeBytes(n.Value)))}), nil
 	case toEntries:
 		switch n.Kind {
 		case zon.Empty:

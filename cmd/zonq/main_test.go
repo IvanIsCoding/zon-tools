@@ -74,6 +74,16 @@ func TestSelections(t *testing.T) {
 		{`"/wA="`, "base64decode", `{"kind":"string","value":{"base64":"/wA="}}` + "\n", true},
 		{`.{ "/wA=", "_wA", "+w", "-w==", "" }`, ".[] | base64decode | hex", "\"ff00\"\n\"ff00\"\n\"fb\"\n\"fb\"\n\"\"\n", false},
 		{`"é"`, "hex", "\"c3a9\"\n", false},
+		{`.{ .{ .x = null }, .{ .x = false }, .{ .y = true }, null }`, `.[] | has("x")`, "true\ntrue\nfalse\nfalse\n", false},
+		{`.{ .{ .x = null }, .{ .y = 1 } }`, `.[] | select(has("x")) | .x`, "null\n", false},
+		{`.{ .key = "\xff", .@"\xff" = null }`, "has(.key)", "true\n", false},
+		{`.{ 0, 2, -1, 900719925474099312345 }`, "has(.[])", "true\ntrue\nfalse\nfalse\n", false},
+		{`.{ 1 }`, "has(.5)", "true\n", false},
+		{`.{ false, null, 0, "", .blue, .{} }`, ".[] | select(.)", "0\n\"\"\n.blue\n.{}\n", false},
+		{`.{ .flags = .{ false, true, true }, .x = 2 }`, "select(.flags[]) | .x", "2\n2\n", false},
+		{`.{ .flags = .{} }`, "select(.flags[])", "", false},
+		{`.{ .{ .name = .debug }, .{ .name = .release } }`, `.[] | select(.name == "debug") | .name`, ".debug\n", false},
+		{`.{ 900719925474099312345, 900719925474099312346 }`, ".[] | select(. > 900719925474099312345)", "900719925474099312346\n", false},
 		{values, ".[]", `{"kind":"enum","value":"blue"}
 {"kind":"integer","value":"900719925474099312345"}
 {"kind":"float","value":"-0x1.fp-3"}
@@ -130,6 +140,11 @@ func TestErrors(t *testing.T) {
 		{".a.b?", "1", `field "a" from integer`, 1},
 		{".a? | .b", ".{ .a = 1 }", `field "b" from integer`, 1},
 		{".a | .?", "1", `field "a" from integer`, 1},
+		{"has", "null", "one argument", 2},
+		{"select(.x;.y)", "null", "one argument", 2},
+		{`has("x")`, ".{1}", "has", 1},
+		{"has(0)", ".{ .x = 1 }", "has", 1},
+		{"select(.x)", "42", "cannot read field", 1},
 		{".[", "null", "invalid filter syntax", 2},
 		{".x", "1", `field "x" from integer`, 1},
 		{".[0]", ".blue", "index 0 from enum", 1},

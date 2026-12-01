@@ -32,6 +32,10 @@ const (
 	encodeHex
 	collect
 	buildObject
+	literal
+	hasKey
+	selectInput
+	compareValues
 )
 
 type objectField struct {
@@ -40,17 +44,20 @@ type objectField struct {
 }
 
 type selection struct {
-	op       operation
-	optional bool
-	name     string
-	index    uint64
-	sub      *Query
-	fields   []objectField
+	op         operation
+	optional   bool
+	name       string
+	index      uint64
+	sub        *Query
+	value      node
+	comparison gojq.Operator
+	left       *Query
+	fields     []objectField
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
-// base64decode, hex, optional suffixes (?), and pipes.
+// has, select, scalar comparisons, base64decode, hex, optional suffixes (?), and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -73,6 +80,18 @@ func (q *Query) compile(ast *gojq.Query) error {
 	}
 	t := ast.Term
 	if t == nil {
+		switch ast.Op {
+		case gojq.OpEq, gojq.OpNe, gojq.OpLt, gojq.OpLe, gojq.OpGt, gojq.OpGe:
+			left, right := new(Query), new(Query)
+			if err := left.compile(ast.Left); err != nil {
+				return err
+			}
+			if err := right.compile(ast.Right); err != nil {
+				return err
+			}
+			q.steps = append(q.steps, selection{op: compareValues, comparison: ast.Op, left: left, sub: right})
+			return nil
+		}
 		if ast.Op != gojq.OpPipe || ast.Left == nil || ast.Right == nil {
 			return fmt.Errorf("unsupported filter: %s", ast)
 		}
@@ -84,6 +103,12 @@ func (q *Query) compile(ast *gojq.Query) error {
 	termStart := len(q.steps)
 	switch t.Type {
 	case gojq.TermTypeIdentity:
+	case gojq.TermTypeString, gojq.TermTypeNumber, gojq.TermTypeUnary, gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNull:
+		v, err := scalarLiteral(t)
+		if err != nil {
+			return err
+		}
+		q.steps = append(q.steps, selection{op: literal, value: v})
 	case gojq.TermTypeIndex:
 		if err := q.addIndex(t.Index); err != nil {
 			return err
@@ -102,6 +127,21 @@ func (q *Query) compile(ast *gojq.Query) error {
 			return err
 		}
 	case gojq.TermTypeFunc:
+		if t.Func.Name == "has" || t.Func.Name == "select" {
+			if len(t.Func.Args) != 1 {
+				return fmt.Errorf("%s requires one argument", t.Func.Name)
+			}
+			arg := new(Query)
+			if err := arg.compile(t.Func.Args[0]); err != nil {
+				return err
+			}
+			op := hasKey
+			if t.Func.Name == "select" {
+				op = selectInput
+			}
+			q.steps = append(q.steps, selection{op: op, sub: arg})
+			break
+		}
 		if len(t.Func.Args) != 0 {
 			return fmt.Errorf("unsupported filter: %s", t)
 		}
@@ -242,6 +282,29 @@ func (q *Query) eval(root node) ([]node, error) {
 func (s selection) apply(n node, out []node) ([]node, error) {
 	missing := node{Kind: zon.Null}
 	switch s.op {
+	case literal:
+		return append(out, s.value), nil
+	case compareValues:
+		return s.compare(n, out)
+	case hasKey, selectInput:
+		args, err := s.sub.eval(n)
+		if err != nil {
+			return nil, err
+		}
+		for _, arg := range args {
+			if s.op == selectInput {
+				if arg.Kind != zon.Null && !(arg.Kind == zon.Boolean && !arg.Value.(bool)) {
+					out = append(out, n)
+				}
+			} else {
+				found, err := has(n, arg)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, node{Kind: zon.Boolean, Value: found})
+			}
+		}
+		return out, nil
 	case fieldLookup:
 		switch n.Kind {
 		case zon.Object:

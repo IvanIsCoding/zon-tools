@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-
 	"strings"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
@@ -25,11 +24,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	showVersion := flags.Bool("version", false, "print version and exit")
 	format := flags.String("format", "", "output format: zon, json, raw, plain, or ident")
 	asJSON := flags.Bool("json", false, "shorthand for --format=json (emit one zon2json typed JSON node per result)")
+	var exitStatus bool
+	flags.BoolVar(&exitStatus, "exit-status", false, "exit 0 for a truthy last result, 1 for false or null, 4 for no results, 2 for usage or filter errors, and 5 for processing errors")
+	flags.BoolVar(&exitStatus, "e", false, "alias for --exit-status")
 	var raw bool
 	flags.BoolVar(&raw, "raw-output", false, "shorthand for --format=raw (write selected strings as raw bytes)")
 	flags.BoolVar(&raw, "r", false, "alias for --raw-output")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: zonq [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
+		fmt.Fprintln(stderr, "Usage: zonq [-e | --exit-status] [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
 		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  has(key)  select(predicate)  base64decode  hex  optional access (.field?  .[0]?  .[]?)  and pipes (|)`)
 		flags.PrintDefaults()
 	}
@@ -64,14 +66,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		src, err = os.ReadFile(path)
 	}
+	var status int
 	if err == nil {
-		err = selectValues(src, q, render, stdout)
+		status, err = selectValues(src, q, render, stdout, exitStatus)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "zonq: %s: %v\n", path, err)
+		if exitStatus {
+			return 5
+		}
 		return 1
 	}
-	return 0
+	return status
 }
 
 func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (func([]byte) ([]byte, error), bool) {
@@ -115,14 +121,27 @@ func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (func([]by
 	}
 }
 
-func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer) error {
+func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer, exitStatus bool) (int, error) {
 	v, err := zon.Parse(src)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	results, err := q.Select(v)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	status := 0
+	if exitStatus {
+		if len(results) == 0 {
+			return 4, nil
+		}
+		last, err := astjson.Unmarshal(results[len(results)-1])
+		if err != nil {
+			return 0, err
+		}
+		if last.Kind == zon.Null || (last.Kind == zon.Boolean && !last.Bool) {
+			status = 1
+		}
 	}
 	var out bytes.Buffer
 	for _, result := range results {
@@ -130,14 +149,14 @@ func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, err
 		if render != nil {
 			data, err = render(data)
 			if err != nil {
-				return err
+				return 0, err
 			}
 		}
 		out.Write(data)
 		out.WriteByte('\n')
 	}
 	_, err = out.WriteTo(stdout)
-	return err
+	return status, err
 }
 
 func renderRaw(data []byte) ([]byte, error) {

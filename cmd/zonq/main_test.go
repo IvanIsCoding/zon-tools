@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -265,5 +266,43 @@ func TestZonqIdentDrivesZonEdit(t *testing.T) {
 	code, lazyOut, diag := invoke([]string{".dependencies[] | .lazy"}, string(edited))
 	if code != 0 || lazyOut != "true\ntrue\n" {
 		t.Fatalf("after edit: code=%d out=%q diag=%q", code, lazyOut, diag)
+	}
+}
+
+func TestExitStatus(t *testing.T) {
+	for _, tc := range []struct {
+		args      []string
+		src, want string
+		code      int
+	}{
+		{[]string{"-e", ".[]"}, ".{false, true}", "false\ntrue\n", 0},
+		{[]string{"--exit-status", ".[]"}, ".{true, false}", "true\nfalse\n", 1},
+		{[]string{"-e", ".[]"}, ".{true, null}", "true\nnull\n", 1},
+		{[]string{"-e", "-r", "."}, `"false"`, "false\n", 0},
+		{[]string{"-e", "-r", "."}, `""`, "\n", 0},
+		{[]string{"-e", "."}, "0", "0\n", 0},
+		{[]string{"-e", "."}, ".{}", ".{}\n", 0},
+		{[]string{"-e", ".[]"}, ".{}", "", 4},
+		{[]string{"-e", "--json", "."}, "false", `{"kind":"bool","value":false}` + "\n", 1},
+		{[]string{"-e", ".["}, "null", "", 2},
+		{[]string{"-e", "."}, "{", "", 5},
+		{[]string{"-e", ".x"}, "42", "", 5},
+		{[]string{"-e", "--format=ident", ".[]"}, `.{ "ok", false }`, "", 5},
+	} {
+		code, out, diag := invoke(tc.args, tc.src)
+		wantDiagnostic := tc.code == 2 || tc.code == 5
+		if code != tc.code || out != tc.want || (diag != "") != wantDiagnostic {
+			t.Errorf("%v on %q: got %d, stdout %q, stderr %q", tc.args, tc.src, code, out, diag)
+		}
+	}
+}
+
+func TestExitStatusWriteFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	closed, writer := io.Pipe()
+	closed.Close()
+	defer writer.Close()
+	if code := run([]string{"-e", "."}, strings.NewReader("false"), writer, &stderr); code != 5 || stderr.Len() == 0 {
+		t.Fatalf("got %d, stderr %q", code, stderr.String())
 	}
 }

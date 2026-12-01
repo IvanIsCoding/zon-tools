@@ -12,17 +12,24 @@ import (
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 )
 
+const version = "0.0.3"
+
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("astjson2zon", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.Usage = func() { fmt.Fprintln(stderr, "Usage: astjson2zon [FILE|-]") }
+	showVersion := flags.Bool("version", false, "print version and exit")
+	flags.Usage = func() { fmt.Fprintln(stderr, "Usage: astjson2zon --version\n       astjson2zon [FILE|-]") }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, flags.Name(), version)
+		return 0
 	}
 	if flags.NArg() > 1 {
 		flags.Usage()

@@ -104,4 +104,4 @@ I will strive to simplify the project such that it is understandable by humans a
 
 ## License
 
-This project is licensed under the MIT License and Apache 2.0 licenses. See the [LICENSE](LICENSE) file for details. The `licenses/` folder contains the copyright for third-party code included in the repository.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details. The `licenses/` folder contains the copyright for third-party code included in the repository.

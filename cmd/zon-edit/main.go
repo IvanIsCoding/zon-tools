@@ -13,20 +13,27 @@ import (
 	"github.com/IvanIsCoding/zon-tools/zonlib/edit"
 )
 
-func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
+const version = "0.0.3"
 
-func run(args []string, stderr io.Writer) int {
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("zon-edit", flag.ContinueOnError)
 	f.SetOutput(stderr)
+	showVersion := f.Bool("version", false, "print version and exit")
 	file := f.String("file", "", "manifest to edit")
 	f.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: zon-edit --file FILE {set PATH ZON | add PATH ZON | remove PATH [ZON]} [--then ...]")
+		fmt.Fprintln(stderr, "Usage: zon-edit --version\n       zon-edit --file FILE {set PATH ZON | add PATH ZON | remove PATH [ZON]} [--then ...]")
 	}
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, f.Name(), version)
+		return 0
 	}
 	if *file == "" {
 		fmt.Fprintln(stderr, "zon-edit: --file requires a manifest path")

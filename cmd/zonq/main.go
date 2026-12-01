@@ -8,17 +8,21 @@ import (
 	"fmt"
 	"io"
 	"os"
+
 	"strings"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 )
 
+const version = "0.0.3"
+
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("zonq", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	showVersion := flags.Bool("version", false, "print version and exit")
 	format := flags.String("format", "", "output format: zon, json, raw, plain, or ident")
 	asJSON := flags.Bool("json", false, "shorthand for --format=json (emit one zon2json typed JSON node per result)")
 	var raw bool
@@ -34,6 +38,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 0
 		}
 		return 2
+	}
+	if *showVersion {
+		fmt.Fprintln(stdout, flags.Name(), version)
+		return 0
 	}
 	if flags.NArg() < 1 || flags.NArg() > 2 {
 		flags.Usage()

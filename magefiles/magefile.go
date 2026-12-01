@@ -32,7 +32,7 @@ func Test() error { return run("go", "test", "./...") }
 // Vet checks the Go sources.
 func Vet() error { return run("go", "vet", "./...") }
 
-// Generate rebuilds the parser via `go generate ./zonlib` (requires `peg` on PATH).
+// Generate rebuilds the parser via `go generate ./zonlib` (set PEG to override `peg` on PATH).
 func Generate() error {
 	return run("go", "generate", "./zonlib")
 }

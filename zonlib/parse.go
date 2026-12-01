@@ -1,6 +1,6 @@
 package zonlib
 
-//go:generate go run ../grammar/gen.go
+//go:generate go run ../grammar/gen.go -peg "$PEG"
 
 import (
 	"bytes"

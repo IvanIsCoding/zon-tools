@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ func TestManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var diag bytes.Buffer
-	invoke := func(args ...string) int { return run(append([]string{"--file", path}, args...), &diag) }
+	invoke := func(args ...string) int { return run(append([]string{"--file", path}, args...), io.Discard, &diag) }
 	read := func() string {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -48,7 +49,7 @@ func TestManifest(t *testing.T) {
 func TestExplicitFileRequired(t *testing.T) {
 	for _, args := range [][]string{{"set", ".version", `"1"`}, {"--file=", "set", ".version", `"1"`}} {
 		var diag bytes.Buffer
-		if code := run(args, &diag); code != 2 || !strings.Contains(diag.String(), "--file") {
+		if code := run(args, io.Discard, &diag); code != 2 || !strings.Contains(diag.String(), "--file") {
 			t.Fatalf("args %q: exit %d, stderr %q", args, code, diag.String())
 		}
 	}
@@ -68,7 +69,7 @@ func TestCLIErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var diag bytes.Buffer
-			if code := run(tc.args, &diag); code != tc.wantCode || diag.Len() == 0 {
+			if code := run(tc.args, io.Discard, &diag); code != tc.wantCode || diag.Len() == 0 {
 				t.Fatalf("code=%d (want %d) stderr=%q", code, tc.wantCode, diag.String())
 			}
 		})

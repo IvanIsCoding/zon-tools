@@ -40,16 +40,17 @@ type objectField struct {
 }
 
 type selection struct {
-	op     operation
-	name   string
-	index  uint64
-	sub    *Query
-	fields []objectField
+	op       operation
+	optional bool
+	name     string
+	index    uint64
+	sub      *Query
+	fields   []objectField
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
-// base64decode, hex, and pipes.
+// base64decode, hex, optional suffixes (?), and pipes.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -80,6 +81,7 @@ func (q *Query) compile(ast *gojq.Query) error {
 		}
 		return q.compile(ast.Right)
 	}
+	termStart := len(q.steps)
 	switch t.Type {
 	case gojq.TermTypeIdentity:
 	case gojq.TermTypeIndex:
@@ -122,6 +124,11 @@ func (q *Query) compile(ast *gojq.Query) error {
 	}
 	for _, suffix := range t.SuffixList {
 		switch {
+		case suffix.Optional:
+			// Identity emits no step. Its suffix must not affect the previous pipe.
+			if len(q.steps) > termStart {
+				q.steps[len(q.steps)-1].optional = true
+			}
 		case suffix.Iter:
 			q.steps = append(q.steps, selection{op: iterate})
 		case suffix.Index != nil:
@@ -218,11 +225,14 @@ func (q *Query) eval(root node) ([]node, error) {
 	for _, step := range q.steps {
 		var next []node
 		for _, n := range current {
-			var err error
-			next, err = step.apply(n, next)
+			result, err := step.apply(n, next)
 			if err != nil {
+				if step.optional {
+					continue
+				}
 				return nil, err
 			}
+			next = result
 		}
 		current = next
 	}

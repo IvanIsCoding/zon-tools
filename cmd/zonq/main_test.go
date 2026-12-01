@@ -83,6 +83,11 @@ func TestSelections(t *testing.T) {
 		{`.{ .@"a.b" = 7 }`, `.["a\u002eb"]`, "7\n", false},
 		{`.{ .kind = "x", .value = 5 }`, ".kind", `"x"` + "\n", false},
 		{`.{ .{1,2}, .{3,4} }`, ".[][]", "1\n2\n3\n4\n", false},
+		{`.{ .{ .x = 1 }, false, .{ .y = 2 }, null, .{ .x = 3 } }`, ".[] | .x?", "1\nnull\nnull\n3\n", false},
+		{`.{ .{ .@"a-b" = 1 }, 2 }`, `.[] | .["a-b"]?`, "1\n", false},
+		{`.{ .{1,2}, true, .{3} }`, ".[] | .[1]?", "2\nnull\n", false},
+		{`.{ .{1}, true, null, .{2} }`, "[.[][]?]", ".{ 1, 2 }\n", false},
+		{`.{ .a = 1 }`, ".a.b?", "", false},
 		{".{}", ".[]", "", false},
 		{".{}", ".x[0].y", "null\n", false},
 		{".{}", ".[0]", "null\n", false},
@@ -102,7 +107,7 @@ func TestSelections(t *testing.T) {
 
 func TestUnsupportedFilters(t *testing.T) {
 	for _, filter := range []string{
-		"..", ".x?", ".x = 1", ".x += 1", "map(.)", ".x | length", ".x,.y",
+		"..", ".x = 1", ".x += 1", "map(.)", ".x | length", ".x,.y",
 		".x[.y]", ".x[1:]", " .[-1]", ".[1.5]", ".x[0?]", `.["x\(.)"]`, `."x\(.)"`,
 		"def x: .; .", "include \"x\"; .", "import \"x\" as m; .", ". as $x | .",
 		".[] | .[def x: 1; 0]",
@@ -122,6 +127,9 @@ func TestErrors(t *testing.T) {
 		{".[] | base64decode", `.{ "T0s=", "a===" }`, "base64decode", 1},
 		{"base64decode", "42", "base64decode requires a string", 1},
 		{"hex", ".blue", "hex requires a string", 1},
+		{".a.b?", "1", `field "a" from integer`, 1},
+		{".a? | .b", ".{ .a = 1 }", `field "b" from integer`, 1},
+		{".a | .?", "1", `field "a" from integer`, 1},
 		{".[", "null", "invalid filter syntax", 2},
 		{".x", "1", `field "x" from integer`, 1},
 		{".[0]", ".blue", "index 0 from enum", 1},

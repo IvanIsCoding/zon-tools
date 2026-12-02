@@ -2,10 +2,10 @@
 package oracle_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -24,6 +24,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
 type event struct{ Kind, Data string }
@@ -39,11 +40,12 @@ func requireZigVersion(t *testing.T) {
 	}
 }
 
-func buildGuest(t *testing.T) []byte {
+func buildGuest(t *testing.T, source, target string, options ...string) []byte {
 	t.Helper()
 	requireZigVersion(t)
 	path := filepath.Join(t.TempDir(), "oracle.wasm")
-	cmd := exec.Command("zig", "build-exe", "guest/oracle.zig", "-target", "wasm32-freestanding", "-O", "ReleaseSafe", "-fno-entry", "-rdynamic", "-femit-bin="+path)
+	args := []string{"build-exe", source, "-target", target, "-O", "ReleaseSafe", "-femit-bin=" + path}
+	cmd := exec.Command("zig", append(args, options...)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build Wasm guest: %v\n%s", err, out)
 	}
@@ -52,6 +54,25 @@ func buildGuest(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return wasm
+}
+
+// runWASIGuest runs a Zig stdout oracle inside wazero. Fixtures are embedded
+// by Zig at compile time, so the guest needs no host filesystem access.
+func runWASIGuest(t *testing.T, source string) []byte {
+	t.Helper()
+	wasm := buildGuest(t, source, "wasm32-wasi")
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer rt.Close(ctx)
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	config := wazero.NewModuleConfig().WithStdout(&stdout).WithStderr(&stderr)
+	if _, err := rt.InstantiateWithConfig(ctx, wasm, config); err != nil {
+		t.Fatalf("run %s in wazero: %v\n%s", source, err, stderr.Bytes())
+	}
+	return stdout.Bytes()
 }
 
 type zigOracle struct {
@@ -85,7 +106,7 @@ func newZigOracle(t *testing.T) *zigOracle {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mod, err := rt.CompileModule(ctx, buildGuest(t))
+	mod, err := rt.CompileModule(ctx, buildGuest(t, "guest/oracle.zig", "wasm32-freestanding", "-fno-entry", "-rdynamic"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,8 +273,6 @@ func visit(t *testing.T, v zon.Value, out *[]event) {
 // `@import("*.zon")` rather than `std.zig.Zoir`, comparing Zig's JSON output
 // side-by-side against Go's parsed values.
 func TestZigImportOracle(t *testing.T) {
-	requireZigVersion(t)
-
 	workDir := t.TempDir()
 	guestSrc, err := os.ReadFile("guest/import_oracle.zig")
 	if err != nil {
@@ -308,15 +327,7 @@ func TestZigImportOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("zig", "run", filepath.Join(workDir, "import_oracle.zig"))
-	out, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			t.Fatalf("zig run import_oracle.zig: %v\n%s", err, exitErr.Stderr)
-		}
-		t.Fatalf("zig run import_oracle.zig: %v", err)
-	}
+	out := runWASIGuest(t, filepath.Join(workDir, "import_oracle.zig"))
 
 	var zigDocs map[string]any
 	if err := json.Unmarshal(out, &zigDocs); err != nil {

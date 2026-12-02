@@ -6,7 +6,7 @@ const fixtures = @import("fixtures.zig");
 
 pub fn main(init: std.process.Init) !void {
     var out_buf: [65536]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(init.io, &out_buf);
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &out_buf);
     var jw: std.json.Stringify = .{ .writer = &stdout.interface };
     try jw.beginObject();
     try fixtures.run(&jw, emit);

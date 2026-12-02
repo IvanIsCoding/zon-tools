@@ -59,6 +59,8 @@ func TestManifest(t *testing.T) {
 		{`.dependencies["wire-format"].url`, `"https://example.org/codec/archive/v0.0.0.tar.gz"` + "\n"},
 		{`.dependencies."wire-format".lazy`, "true\n"},
 		{`.dependencies[] | .lazy`, "true\nnull\n"},
+		{`.dependencies["wire-format"].hash[-44:] | base64decode | .[:4] | hex`, "\"7f54ec30\"\n"},
+		{`.dependencies["wire-format"].hash | split("-")[0]`, "\"codec\"\n"},
 		{".paths[0]", "\"build.zig\"\n"},
 	} {
 		code, out, err := invoke([]string{tc.filter, file}, "")
@@ -89,6 +91,14 @@ func TestSelections(t *testing.T) {
 		{`.{ 900719925474099312345, 900719925474099312346 }`, ".[] | select(. > 900719925474099312345)", "900719925474099312346\n", false},
 		{values, `[.count, .raw, .["missing"]]`, ".{ 900719925474099312345, \"\\xff\", null }\n", false},
 		{`.{ .blue, 0, "", .{}, false, null }`, ".[] | not", "false\nfalse\nfalse\nfalse\ntrue\ntrue\n", false},
+		{`"abcde"`, ".[1:4]", "\"bcd\"\n", false},
+		{`"abcde"`, ".[-3:-1]", "\"cd\"\n", false},
+		{`"abcde"`, ".[9:1]", "\"\"\n", false},
+		{`"abcde"`, ".[-999999999999999999999:999999999999999999999]", "\"abcde\"\n", false},
+		{`"é"`, ".[:1] | hex", "\"c3\"\n", false},
+		{`"a::b::"`, `split("::")[]`, "\"a\"\n\"b\"\n\"\"\n", false},
+		{`""`, `split("-")[]`, "", false},
+		{`"A\xff"`, `split("")[] | hex`, "\"41\"\n\"ff\"\n", false},
 		{values, ".[]", `{"kind":"enum","value":"blue"}
 {"kind":"integer","value":"900719925474099312345"}
 {"kind":"float","value":"-0x1.fp-3"}
@@ -157,7 +167,7 @@ func TestStreamOperatorsAgainstGojq(t *testing.T) {
 func TestUnsupportedFilters(t *testing.T) {
 	for _, filter := range []string{
 		"..", ".x = 1", ".x += 1", "map(.)", ".x | length", "false and length", "true or (1 + 2)", "not(.)",
-		".x[.y]", ".x[1:]", " .[-1]", ".[1.5]", ".x[0?]", `.["x\(.)"]`, `."x\(.)"`,
+		".x[.y]", ".x[.start:]", " .[-1]", ".[1.5]", ".x[0?]", `.["x\(.)"]`, `."x\(.)"`,
 		"def x: .; .", "include \"x\"; .", "import \"x\" as m; .", ". as $x | .",
 		".[] | .[def x: 1; 0]",
 	} {
@@ -182,6 +192,9 @@ func TestErrors(t *testing.T) {
 		{"true and .bad[]", "null", "iterate over null", 1},
 		{"false or .bad[]", "null", "iterate over null", 1},
 		{"1, .bad[]", "null", "iterate over null", 1},
+		{`split("-")`, "42", "split requires a string", 1},
+		{"split(1)", `"abc"`, "literal string separator", 2},
+		{".[:1]", ".blue", "cannot slice", 1},
 		{"has", "null", "one argument", 2},
 		{"select(.x;.y)", "null", "one argument", 2},
 		{`has("x")`, ".{1}", "has", 1},

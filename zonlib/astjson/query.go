@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,8 @@ const (
 	toEntries
 	decodeBase64
 	encodeHex
+	sliceString
+	splitString
 	collect
 	buildObject
 	literal
@@ -47,21 +50,22 @@ type objectField struct {
 }
 
 type selection struct {
-	op       operation
-	optional bool
-	name     string
-	index    uint64
-	sub      *Query
-	value    node
-	operator gojq.Operator
-	left     *Query
-	fields   []objectField
+	op         operation
+	optional   bool
+	name       string
+	start, end int
+	index      uint64
+	sub        *Query
+	value      node
+	operator   gojq.Operator
+	left       *Query
+	fields     []objectField
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
 // has, select, scalar comparisons, base64decode, hex, optional suffixes (?), pipes, grouping, comma,
-// and the boolean filters and, or, and not.
+// byte slices, split with a literal separator, and the boolean filters and, or, and not.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -137,6 +141,18 @@ func (q *Query) compile(ast *gojq.Query) error {
 			return err
 		}
 	case gojq.TermTypeFunc:
+		if t.Func.Name == "split" {
+			if len(t.Func.Args) != 1 {
+				return errors.New("split requires one literal string separator")
+			}
+			arg := t.Func.Args[0]
+			term := arg.Term
+			if hasDeclarations(arg) || term == nil || term.Type != gojq.TermTypeString || term.Str.Queries != nil || len(term.SuffixList) != 0 {
+				return errors.New("split requires one literal string separator")
+			}
+			q.steps = append(q.steps, selection{op: splitString, name: term.Str.Str})
+			break
+		}
 		if t.Func.Name == "has" || t.Func.Name == "select" {
 			if len(t.Func.Args) != 1 {
 				return fmt.Errorf("%s requires one argument", t.Func.Name)
@@ -201,7 +217,17 @@ func (q *Query) addIndex(idx *gojq.Index) error {
 		step.name = idx.Name
 	case idx.Str != nil && idx.Str.Queries == nil:
 		step.name = idx.Str.Str
-	case !idx.IsSlice && idx.Start != nil && !hasDeclarations(idx.Start) && idx.Start.Term != nil && len(idx.Start.Term.SuffixList) == 0:
+	case idx.IsSlice:
+		start, err := sliceBound(idx.Start, 0)
+		if err != nil {
+			return err
+		}
+		end, err := sliceBound(idx.End, math.MaxInt)
+		if err != nil {
+			return err
+		}
+		step = selection{op: sliceString, start: start, end: end}
+	case idx.Start != nil && !hasDeclarations(idx.Start) && idx.Start.Term != nil && len(idx.Start.Term.SuffixList) == 0:
 		t := idx.Start.Term
 		switch {
 		case t.Type == gojq.TermTypeString && t.Str.Queries == nil:
@@ -218,6 +244,27 @@ func (q *Query) addIndex(idx *gojq.Index) error {
 	}
 	q.steps = append(q.steps, step)
 	return nil
+}
+
+// A bound outside the native int range clamps to the edge of every Go string.
+func sliceBound(q *gojq.Query, fallback int) (int, error) {
+	if q == nil {
+		return fallback, nil
+	}
+	text := q.String()
+	digits := strings.TrimPrefix(text, "-")
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return 0, fmt.Errorf("unsupported filter: expected an integer literal for slice bound %s", q)
+	}
+	value, _ := strconv.Atoi(text) // A range error returns the saturated bound.
+	return value, nil
+}
+
+func byteOffset(bound, length int) int {
+	if bound < 0 {
+		bound += length
+	}
+	return min(max(bound, 0), length)
 }
 
 func (q *Query) addObject(obj *gojq.Object) error {
@@ -445,6 +492,28 @@ func (s selection) apply(n node) ([]node, error) {
 		default:
 			return nil, fmt.Errorf("cannot get keys of %s", n.Kind)
 		}
+	case sliceString:
+		if n.Kind != zon.String {
+			return nil, fmt.Errorf("cannot slice %s as a string", n.Kind)
+		}
+		text := nodeBytes(n.Value)
+		start := byteOffset(s.start, len(text))
+		end := max(start, byteOffset(s.end, len(text)))
+		return append(out, node{Kind: zon.String, Value: byteText(text[start:end])}), nil
+	case splitString:
+		if n.Kind != zon.String {
+			return nil, fmt.Errorf("split requires a string, got %s", n.Kind)
+		}
+		text := nodeBytes(n.Value)
+		if text == "" {
+			return append(out, node{Kind: zon.Empty}), nil
+		}
+		parts := strings.Split(text, s.name)
+		items := make([]node, len(parts))
+		for i, part := range parts {
+			items[i] = node{Kind: zon.String, Value: byteText(part)}
+		}
+		return append(out, node{Kind: zon.Array, Value: items}), nil
 	case decodeBase64:
 		if n.Kind != zon.String {
 			return nil, fmt.Errorf("base64decode requires a string, got %s", n.Kind)

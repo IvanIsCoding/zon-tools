@@ -1,17 +1,15 @@
 package zonlib
 
-// Document retains the UTF-8 source and byte ranges for source-preserving edits.
-// A field's value start maps to its leading dot in FieldStarts.
+// Document retains the UTF-8 source and comment spans for source-preserving edits.
 type Document struct {
-	Source      string
-	Root        Value
-	Comments    []Span
-	FieldStarts map[int]int
+	Source   string
+	Root     Value
+	Comments []Span
 }
 
 // ParseDocument parses one value and owns a copy of the complete source.
 func ParseDocument(src []byte) (*Document, error) {
-	d := &Document{FieldStarts: make(map[int]int)}
+	d := &Document{}
 	v, err := parse(src, d)
 	if err != nil {
 		return nil, err

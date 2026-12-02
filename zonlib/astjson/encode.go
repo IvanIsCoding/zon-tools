@@ -18,6 +18,15 @@ func Marshal(v zon.Value) ([]byte, error) {
 	return json.Marshal(n)
 }
 
+// MarshalField encodes one named object entry in zon2json's typed JSON format.
+func MarshalField(name string, v zon.Value) ([]byte, error) {
+	encoded, err := encode(v)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(field{Name: byteText(name), Value: encoded})
+}
+
 type node struct {
 	Kind  zon.Kind `json:"kind"`
 	Value any      `json:"value"`

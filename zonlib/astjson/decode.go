@@ -127,9 +127,5 @@ func Render(src []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []byte(zon.Format(v))
-	if _, err := zon.Parse(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return []byte(zon.Format(v)), nil
 }

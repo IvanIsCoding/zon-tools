@@ -83,13 +83,10 @@ func reduceTree(src []byte, source string, offsets []int, tree []token32, doc *D
 			completed = Value{Kind: Enum, Text: names[len(names)-1].text}
 			names = names[:len(names)-1]
 		case ruleField:
-			if doc != nil {
-				doc.FieldStarts[values[len(values)-1].Value.Span.Start] = span.Start
-			}
 			lastName := names[len(names)-1]
 			names = names[:len(names)-1]
 			i := len(values) - 1
-			values[i].Name, values[i].NameSpan = lastName.text, lastName.span
+			values[i].Name, values[i].Span, values[i].NameSpan = lastName.text, span, lastName.span
 		case ruleAggregate:
 			start := len(values)
 			for start > 0 && values[start-1].Value.Span.Start > span.Start {

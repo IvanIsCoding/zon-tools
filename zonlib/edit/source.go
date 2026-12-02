@@ -9,12 +9,10 @@ import (
 
 func splice(s string, start, end int, insert string) string { return s[:start] + insert + s[end:] }
 
-type source struct{ *zon.Document }
-
-func entries(d source, v zon.Value) []zon.Span {
+func entries(v zon.Value) []zon.Span {
 	var spans []zon.Span
 	for _, f := range v.Fields {
-		spans = append(spans, zon.Span{Start: d.FieldStarts[f.Value.Span.Start], End: f.Value.Span.End})
+		spans = append(spans, f.Span)
 	}
 	for _, item := range v.Elements {
 		spans = append(spans, item.Span)
@@ -23,13 +21,13 @@ func entries(d source, v zon.Value) []zon.Span {
 }
 
 // punctuation searches a gap between parsed entries, skipping PEG-recognized comments.
-func (d source) punctuation(start, end int, want byte) int {
-	i := sort.Search(len(d.Comments), func(i int) bool { return d.Comments[i].End > start })
+func (e *editor) punctuation(start, end int, want byte) int {
+	i := sort.Search(len(e.Comments), func(i int) bool { return e.Comments[i].End > start })
 	for pos := start; pos < end; pos++ {
-		if i < len(d.Comments) && pos == d.Comments[i].Start {
-			pos = d.Comments[i].End - 1
+		if i < len(e.Comments) && pos == e.Comments[i].Start {
+			pos = e.Comments[i].End - 1
 			i++
-		} else if d.Source[pos] == want {
+		} else if e.Source[pos] == want {
 			return pos
 		}
 	}
@@ -42,11 +40,11 @@ func indent(s string, pos int) string {
 	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 }
 
-func (d source) appendEntry(v zon.Value, entry string) string {
-	s := d.Source
+func (e *editor) appendEntry(v zon.Value, entry string) string {
+	s := e.Source
 	closePos := v.Span.End - 1
-	items := entries(d, v)
-	open := d.punctuation(v.Span.Start, closePos, '{')
+	items := entries(v)
+	open := e.punctuation(v.Span.Start, closePos, '{')
 	anchor := open + 1
 	indentation := indent(s, closePos) + "    "
 	trailing := false
@@ -61,7 +59,7 @@ func (d source) appendEntry(v zon.Value, entry string) string {
 		} else {
 			lastIsLines = isLines(s, v.Fields[len(items)-1].Value)
 		}
-		comma := d.punctuation(anchor, closePos, ',')
+		comma := e.punctuation(anchor, closePos, ',')
 		trailing = comma >= 0
 		if trailing {
 			anchor = comma + 1
@@ -128,15 +126,15 @@ func inlineCommentEnd(s string, end, limit int) int {
 
 // removeEntry removes the entry and its comma independently when comments
 // occupy the gap between them. Own-line comments in that gap survive.
-func (d source) removeEntry(v zon.Value, index int) string {
-	s := d.Source
-	items := entries(d, v)
+func (e *editor) removeEntry(v zon.Value, index int) string {
+	s := e.Source
+	items := entries(v)
 	item := items[index]
 	limit := v.Span.End - 1
 	if index+1 < len(items) {
 		limit = items[index+1].Start
 	}
-	comma := d.punctuation(item.End, limit, ',')
+	comma := e.punctuation(item.End, limit, ',')
 	start, end := item.Start, item.End
 	if comma >= 0 && strings.Trim(s[end:comma], " \t\r\n") == "" {
 		end = comma + 1
@@ -170,7 +168,7 @@ func (d source) removeEntry(v zon.Value, index int) string {
 	}
 	s = splice(s, start, end, "")
 	if comma < 0 && index > 0 {
-		prev := d.punctuation(items[index-1].End, item.Start, ',')
+		prev := e.punctuation(items[index-1].End, item.Start, ',')
 		s = splice(s, prev, prev+1, "")
 	}
 	return s

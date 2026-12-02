@@ -24,6 +24,9 @@ func TestMarshalErrors(t *testing.T) {
 			}
 		})
 	}
+	if _, err := MarshalField("bad", zon.Value{}); err == nil {
+		t.Fatal("MarshalField with invalid value succeeded, want error")
+	}
 }
 
 func TestUnmarshalErrors(t *testing.T) {

@@ -27,9 +27,10 @@ const (
 // Span is a half-open byte range in the original input.
 type Span struct{ Start, End int }
 
-// Field is a single named entry in an Object, preserving its decoded name and span.
+// Field is a single named entry in an Object, preserving its decoded name and spans.
 type Field struct {
 	Name     string
+	Span     Span
 	NameSpan Span
 	Value    Value
 }

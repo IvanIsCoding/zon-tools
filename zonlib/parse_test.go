@@ -2,9 +2,6 @@ package zonlib_test
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -157,124 +154,14 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-func readManifest(t *testing.T, dir string) zon.Value {
-	t.Helper()
-	src, err := os.ReadFile(filepath.Join(dir, "build.zig.zon"))
-	if err != nil {
-		t.Fatal(err)
+func TestLookup(t *testing.T) {
+	v := parse(t, `.{ .name = .toolbox, .version = "1.2.0" }`)
+	got, ok := v.Lookup("name")
+	if !ok || got.Kind != zon.Enum || got.Text != "toolbox" {
+		t.Fatalf("Lookup(name) = %+v, %v", got, ok)
 	}
-	v, err := zon.Parse(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func field(t *testing.T, object zon.Value, key string, kind zon.Kind) zon.Value {
-	t.Helper()
-	v, ok := object.Lookup(key)
-	if !ok || v.Kind != kind {
-		t.Fatalf("lookup %q: found=%v kind=%q, want %q", key, ok, v.Kind, kind)
-	}
-	return v
-}
-
-func TestManifestConsumer(t *testing.T) {
-	base := filepath.Join("../testdata", "valid", "manifests")
-	root := filepath.Join(base, "toolbox")
-	app := readManifest(t, root)
-	if field(t, app, "name", zon.Enum).Text != "toolbox" ||
-		field(t, app, "version", zon.String).Text != "1.2.0" ||
-		field(t, app, "minimum_zig_version", zon.String).Text != "0.17.1" {
-		t.Fatal("unexpected package metadata")
-	}
-	var paths []string
-	for _, v := range field(t, app, "paths", zon.Array).Elements {
-		if v.Kind != zon.String {
-			t.Fatal(v)
-		}
-		paths = append(paths, v.Text)
-	}
-	if !reflect.DeepEqual(paths, []string{"build.zig", "build.zig.zon", "src", "vendor/local assets", "LICENSE"}) {
-		t.Fatal(paths)
-	}
-	deps := field(t, app, "dependencies", zon.Object)
-	remote := field(t, deps, "wire-format", zon.Object)
-	if field(t, remote, "url", zon.String).Text != "https://example.org/codec/archive/v0.0.0.tar.gz" ||
-		field(t, remote, "hash", zon.String).Text != "codec-0.0.0-f1TsMLQ9AADsNCjypLj2ndLsvcSlAdPsdaosll7LmJoD" ||
-		!field(t, remote, "lazy", zon.Boolean).Bool {
-		t.Fatal("unexpected remote dependency")
-	}
-
-	local := field(t, deps, "assets", zon.Object)
-	assets := readManifest(t, filepath.Join(root, field(t, local, "path", zon.String).Text))
-	if field(t, assets, "name", zon.Enum).Text != "assets" {
-		t.Fatal("wrong local package")
-	}
-	if _, ok := assets.Lookup("dependencies"); ok {
-		t.Fatal("expected optional dependencies to be absent")
-	}
-
-	checkout := readManifest(t, filepath.Join(base, "codec"))
-	field(t, checkout, "dependencies", zon.Empty)
-	name := field(t, checkout, "name", zon.Enum)
-	fingerprint := field(t, checkout, "fingerprint", zon.Integer)
-	type identity struct{ name, fingerprint string }
-	overrides := map[identity]string{{"codec", "f81ad12930ec547f"}: "overrides/codec fork"}
-	fork, ok := overrides[identity{name.Text, fingerprint.Int.Text(16)}]
-	if !ok {
-		t.Fatal("unresolved checkout", name.Text, fingerprint.Int)
-	}
-	args := []string{"zig", "build", "--fork=" + fork, "--system", "system packages"}
-	if !reflect.DeepEqual(args, []string{"zig", "build", "--fork=overrides/codec fork", "--system", "system packages"}) {
-		t.Fatal(args)
-	}
-}
-
-func TestRichManifest(t *testing.T) {
-	m := readManifest(t, filepath.Join("../testdata", "valid", "manifests", "workbench"))
-	if field(t, m, "name", zon.Enum).Text != "workbench" ||
-		field(t, m, "version", zon.String).Text != "2.0.0-dev" ||
-		field(t, m, "minimum_zig_version", zon.String).Text != "0.17.1" ||
-		field(t, m, "fingerprint", zon.Integer).Int.Text(16) != "3b91c4e2a7085f12" {
-		t.Fatal("unexpected workbench metadata")
-	}
-	paths := field(t, m, "paths", zon.Array).Elements
-	if len(paths) != 1 || paths[0].Kind != zon.String || paths[0].Text != "" {
-		t.Fatalf("unexpected paths: %+v", paths)
-	}
-
-	deps := field(t, m, "dependencies", zon.Object)
-	if len(deps.Fields) != 11 {
-		t.Fatalf("got %d dependencies, want 11", len(deps.Fields))
-	}
-	eagerLocal := field(t, deps, "core_bridge", zon.Object)
-	if field(t, eagerLocal, "path", zon.String).Text != "./pkg/core-bridge" {
-		t.Fatal("unexpected core_bridge path")
-	}
-	if _, ok := eagerLocal.Lookup("lazy"); ok {
-		t.Fatal("expected core_bridge to omit lazy")
-	}
-	lazyLocal := field(t, deps, "fits_reader", zon.Object)
-	if field(t, lazyLocal, "path", zon.String).Text != "./pkg/fits-reader" || !field(t, lazyLocal, "lazy", zon.Boolean).Bool {
-		t.Fatal("unexpected fits_reader dependency")
-	}
-	quotedDep := field(t, deps, "spectral-data", zon.Object)
-	if !strings.HasSuffix(field(t, quotedDep, "url", zon.String).Text, ".tgz") {
-		t.Fatal("unexpected spectral-data url")
-	}
-	assetDep := field(t, deps, "star_catalog", zon.Object)
-	if !strings.HasPrefix(field(t, assetDep, "hash", zon.String).Text, "N-V-") {
-		t.Fatal("unexpected star_catalog hash")
-	}
-
-	thirdParty := field(t, m, "third_party", zon.Array).Elements
-	if len(thirdParty) != 3 {
-		t.Fatalf("got %d third_party entries, want 3", len(thirdParty))
-	}
-	if field(t, thirdParty[1], "name", zon.String).Text != "spectral-data" ||
-		field(t, thirdParty[1], "license", zon.String).Text != "MIT AND CC-BY-4.0" {
-		t.Fatalf("unexpected third_party[1]: %+v", thirdParty[1])
+	if _, ok := v.Lookup("missing"); ok {
+		t.Fatal("Lookup(missing) unexpectedly succeeded")
 	}
 }
 

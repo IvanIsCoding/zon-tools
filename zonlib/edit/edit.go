@@ -19,7 +19,7 @@ type operation struct {
 }
 
 type editor struct {
-	source
+	*zon.Document
 	ast []byte
 }
 
@@ -34,7 +34,7 @@ func Apply(src []byte, args []string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := editor{source{d}, ast}
+	e := editor{d, ast}
 	for {
 		end := 0
 		for end < len(args) && args[end] != "--then" {
@@ -141,23 +141,32 @@ func (e *editor) command(args []string) error {
 }
 
 func (e *editor) insert(parent zon.Value, ptr, name string, v zon.Value, literal string) error {
-	container := zon.Value{Kind: zon.Array, Elements: []zon.Value{v}}
 	if name != "" {
-		container = zon.Value{Kind: zon.Object, Fields: []zon.Field{{Name: name, Value: v}}}
 		literal = "." + zon.FormatName(name) + " = " + literal
 	}
-	raw, err := astjson.Marshal(container)
-	if err != nil {
-		return err
-	}
-	op := operation{"replace", ptr, raw}
-	if parent.Kind != zon.Empty {
-		// Use the codec's entry representation, including base64 field names.
-		var wrapper struct{ Value []json.RawMessage }
-		if err := json.Unmarshal(raw, &wrapper); err != nil {
+	var op operation
+	if parent.Kind == zon.Empty {
+		container := zon.Value{Kind: zon.Array, Elements: []zon.Value{v}}
+		if name != "" {
+			container = zon.Value{Kind: zon.Object, Fields: []zon.Field{{Name: name, Value: v}}}
+		}
+		raw, err := astjson.Marshal(container)
+		if err != nil {
 			return err
 		}
-		op = operation{"add", ptr + "/value/-", wrapper.Value[0]}
+		op = operation{"replace", ptr, raw}
+	} else {
+		var raw []byte
+		var err error
+		if name != "" {
+			raw, err = astjson.MarshalField(name, v)
+		} else {
+			raw, err = astjson.Marshal(v)
+		}
+		if err != nil {
+			return err
+		}
+		op = operation{"add", ptr + "/value/-", raw}
 	}
 	return e.apply(op, e.appendEntry(parent, literal))
 }
@@ -198,6 +207,6 @@ func (e *editor) apply(op operation, rendered string) error {
 	if !jsonpatch.Equal(patched, actual) {
 		return fmt.Errorf("rendered document differs from JSON Patch at %q", op.Path)
 	}
-	e.source, e.ast = source{d}, actual
+	e.Document, e.ast = d, actual
 	return nil
 }

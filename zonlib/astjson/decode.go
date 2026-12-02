@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"unicode/utf8"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
@@ -46,8 +45,6 @@ func byteValue(raw any) (string, bool) {
 	return string(b), err == nil
 }
 
-func validName(s string) bool { return s != "" && !strings.ContainsRune(s, 0) }
-
 func decode(raw any, path string, depth int) (zon.Value, error) {
 	var v zon.Value
 	obj, _ := raw.(map[string]any)
@@ -81,7 +78,7 @@ func decode(raw any, path string, depth int) (zon.Value, error) {
 		v.Char = rune(i)
 	case zon.String, zon.Enum:
 		v.Text, ok = byteValue(payload)
-		ok = ok && (v.Kind != zon.Enum || validName(v.Text))
+		ok = ok && (v.Kind != zon.Enum || zon.ValidName(v.Text))
 	case zon.Array, zon.Object:
 		items, isArray := payload.([]any)
 		if !isArray {
@@ -103,7 +100,7 @@ func decode(raw any, path string, depth int) (zon.Value, error) {
 			}
 			field, _ := item.(map[string]any)
 			name, valid := byteValue(field["name"])
-			if len(field) != 2 || !valid || !validName(name) || seen[name] {
+			if len(field) != 2 || !valid || !zon.ValidName(name) || seen[name] {
 				return v, fmt.Errorf("%s: invalid or duplicate field name", childPath)
 			}
 			seen[name] = true

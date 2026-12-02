@@ -2,10 +2,10 @@
 package edit
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
@@ -36,18 +36,18 @@ func Apply(src []byte, args []string) ([]byte, error) {
 	}
 	e := editor{d, ast}
 	for {
-		end := 0
-		for end < len(args) && args[end] != "--then" {
-			end++
+		end := slices.Index(args, "--then")
+		cmd := args
+		if end >= 0 {
+			cmd = args[:end]
 		}
-		cmd := args[:end]
 		if len(cmd) < 2 {
 			return nil, errors.New("expected VERB PATH [ZON]")
 		}
 		if err := e.command(cmd); err != nil {
 			return nil, fmt.Errorf("%s %s: %w", cmd[0], cmd[1], err)
 		}
-		if end == len(args) {
+		if end < 0 {
 			break
 		}
 		args = args[end+1:]
@@ -55,11 +55,7 @@ func Apply(src []byte, args []string) ([]byte, error) {
 	return e.Bytes(), nil
 }
 
-func equal(a, b zon.Value) bool {
-	left, _ := astjson.Marshal(a)
-	right, _ := astjson.Marshal(b)
-	return bytes.Equal(left, right)
-}
+func equal(a, b zon.Value) bool { return zon.Format(a) == zon.Format(b) }
 
 func (e *editor) command(args []string) error {
 	verb := args[0]

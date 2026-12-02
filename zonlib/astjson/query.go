@@ -18,232 +18,296 @@ import (
 
 // Query is a compiled read-only selection over zon2json's typed node tree.
 type Query struct {
-	steps []selection
+	run filter
 }
 
-type operation int
-
-const (
-	fieldLookup operation = iota
-	elementLookup
-	iterate
-	keysSorted
-	keysUnsorted
-	toEntries
-	decodeBase64
-	encodeHex
-	sliceString
-	splitString
-	collect
-	buildObject
-	literal
-	hasKey
-	selectInput
-	binaryFilter
-	group
-	negate
-)
+type filter func(node) iter.Seq2[node, error]
 
 type objectField struct {
-	name  string
-	query *Query
-}
-
-type selection struct {
-	op         operation
-	optional   bool
-	name       string
-	start, end int
-	index      uint64
-	sub        *Query
-	value      node
-	operator   gojq.Operator
-	left       *Query
-	fields     []objectField
+	name string
+	run  filter
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
 // has, select, scalar comparisons, base64decode, hex, optional suffixes (?), pipes, grouping, comma,
 // byte slices, split with a literal separator, and the boolean filters and, or, and not.
-func CompileQuery(filter string) (*Query, error) {
-	ast, err := gojq.Parse(filter)
+func CompileQuery(src string) (*Query, error) {
+	ast, err := gojq.Parse(src)
 	if err != nil {
 		return nil, fmt.Errorf("invalid filter syntax: %w", err)
 	}
-	q := new(Query)
-	if err := q.compile(ast); err != nil {
+	fn, err := compile(ast)
+	if err != nil {
 		return nil, err
 	}
-	return q, nil
+	return &Query{run: fn}, nil
+}
+
+// Select returns one complete typed AST JSON document per match in source order.
+// A failed selection returns no results, including when an earlier item matched.
+func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
+	root, err := encode(v)
+	if err != nil {
+		return nil, err
+	}
+	current, err := evalAll(q.run, root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]json.RawMessage, len(current))
+	for i, n := range current {
+		data, err := json.Marshal(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = data
+	}
+	return out, nil
+}
+
+func evalAll(fn filter, n node) ([]node, error) {
+	var out []node
+	for item, err := range fn(n) {
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func single(fn func(node) (node, error)) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			v, err := fn(n)
+			yield(v, err)
+		}
+	}
+}
+
+func many(fn func(node) ([]node, error)) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			items, err := fn(n)
+			if err != nil {
+				yield(node{}, err)
+				return
+			}
+			for _, item := range items {
+				if !yield(item, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Send each result through right before advancing left so a grouped optional
+// filter retains results emitted before an error.
+func pipe(left, right filter) filter {
+	if left == nil {
+		return right
+	}
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			for v, err := range left(n) {
+				if err != nil {
+					yield(node{}, err)
+					return
+				}
+				for out, err := range right(v) {
+					if !yield(out, err) || err != nil {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+func optional(fn filter) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			for v, err := range fn(n) {
+				if err != nil || !yield(v, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func comma(left, right filter) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			for _, branch := range []filter{left, right} {
+				for item, err := range branch(n) {
+					if !yield(item, err) || err != nil {
+						return
+					}
+				}
+			}
+		}
+	}
 }
 
 func hasDeclarations(ast *gojq.Query) bool {
 	return ast.Meta != nil || len(ast.Imports) != 0 || len(ast.FuncDefs) != 0 || len(ast.Patterns) != 0
 }
 
-func (q *Query) compile(ast *gojq.Query) error {
+func compile(ast *gojq.Query) (filter, error) {
 	if hasDeclarations(ast) {
-		return errors.New("unsupported filter: declarations and bindings")
+		return nil, errors.New("unsupported filter: declarations and bindings")
 	}
-	t := ast.Term
-	if t == nil {
+	if ast.Term == nil {
+		if ast.Left == nil || ast.Right == nil {
+			return nil, fmt.Errorf("unsupported filter: %s", ast)
+		}
+		left, err := compile(ast.Left)
+		if err != nil {
+			return nil, err
+		}
+		right, err := compile(ast.Right)
+		if err != nil {
+			return nil, err
+		}
 		switch ast.Op {
-		case gojq.OpComma, gojq.OpAnd, gojq.OpOr, gojq.OpEq, gojq.OpNe, gojq.OpLt, gojq.OpLe, gojq.OpGt, gojq.OpGe:
-			left, right := new(Query), new(Query)
-			if err := left.compile(ast.Left); err != nil {
-				return err
-			}
-			if err := right.compile(ast.Right); err != nil {
-				return err
-			}
-			q.steps = append(q.steps, selection{op: binaryFilter, operator: ast.Op, left: left, sub: right})
-			return nil
+		case gojq.OpPipe:
+			return pipe(left, right), nil
+		case gojq.OpComma:
+			return comma(left, right), nil
+		case gojq.OpAnd, gojq.OpOr:
+			return logic(ast.Op, left, right), nil
+		case gojq.OpEq, gojq.OpNe, gojq.OpLt, gojq.OpLe, gojq.OpGt, gojq.OpGe:
+			return compare(ast.Op, left, right), nil
+		default:
+			return nil, fmt.Errorf("unsupported filter: %s", ast)
 		}
-		if ast.Op != gojq.OpPipe || ast.Left == nil || ast.Right == nil {
-			return fmt.Errorf("unsupported filter: %s", ast)
-		}
-		if err := q.compile(ast.Left); err != nil {
-			return err
-		}
-		return q.compile(ast.Right)
 	}
-	termStart := len(q.steps)
+	cur, err := compileTerm(ast.Term)
+	if err != nil {
+		return nil, err
+	}
+	var prev filter
+	for _, suffix := range ast.Term.SuffixList {
+		switch {
+		case suffix.Optional:
+			cur = optional(cur)
+		case suffix.Iter:
+			prev, cur = pipe(prev, cur), many(iterate)
+		case suffix.Index != nil:
+			next, err := compileIndex(suffix.Index)
+			if err != nil {
+				return nil, err
+			}
+			prev, cur = pipe(prev, cur), next
+		default:
+			return nil, fmt.Errorf("unsupported filter suffix: %s", suffix)
+		}
+	}
+	return pipe(prev, cur), nil
+}
+
+func compileTerm(t *gojq.Term) (filter, error) {
 	switch t.Type {
 	case gojq.TermTypeIdentity:
+		return single(func(n node) (node, error) { return n, nil }), nil
 	case gojq.TermTypeString, gojq.TermTypeNumber, gojq.TermTypeUnary, gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNull:
 		v, err := scalarLiteral(t)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		q.steps = append(q.steps, selection{op: literal, value: v})
+		return single(func(node) (node, error) { return v, nil }), nil
 	case gojq.TermTypeQuery:
-		sub := new(Query)
-		if err := sub.compile(t.Query); err != nil {
-			return err
-		}
-		q.steps = append(q.steps, selection{op: group, sub: sub})
+		return compile(t.Query)
 	case gojq.TermTypeIndex:
-		if err := q.addIndex(t.Index); err != nil {
-			return err
-		}
+		return compileIndex(t.Index)
 	case gojq.TermTypeArray:
-		var sub *Query
-		if t.Array.Query != nil {
-			sub = new(Query)
-			if err := sub.compile(t.Array.Query); err != nil {
-				return err
-			}
+		if t.Array.Query == nil {
+			return single(func(node) (node, error) { return node{Kind: zon.Empty}, nil }), nil
 		}
-		q.steps = append(q.steps, selection{op: collect, sub: sub})
+		sub, err := compile(t.Array.Query)
+		if err != nil {
+			return nil, err
+		}
+		return collectFilter(sub), nil
 	case gojq.TermTypeObject:
-		if err := q.addObject(t.Object); err != nil {
-			return err
-		}
+		return compileObject(t.Object)
 	case gojq.TermTypeFunc:
-		if t.Func.Name == "split" {
-			if len(t.Func.Args) != 1 {
-				return errors.New("split requires one literal string separator")
-			}
-			arg := t.Func.Args[0]
-			term := arg.Term
-			if hasDeclarations(arg) || term == nil || term.Type != gojq.TermTypeString || term.Str.Queries != nil || len(term.SuffixList) != 0 {
-				return errors.New("split requires one literal string separator")
-			}
-			q.steps = append(q.steps, selection{op: splitString, name: term.Str.Str})
-			break
-		}
-		if t.Func.Name == "has" || t.Func.Name == "select" {
-			if len(t.Func.Args) != 1 {
-				return fmt.Errorf("%s requires one argument", t.Func.Name)
-			}
-			arg := new(Query)
-			if err := arg.compile(t.Func.Args[0]); err != nil {
-				return err
-			}
-			op := hasKey
-			if t.Func.Name == "select" {
-				op = selectInput
-			}
-			q.steps = append(q.steps, selection{op: op, sub: arg})
-			break
-		}
-		if len(t.Func.Args) != 0 {
-			return fmt.Errorf("unsupported filter: %s", t)
-		}
-		switch t.Func.Name {
-		case "not":
-			q.steps = append(q.steps, selection{op: negate})
-		case "keys":
-			q.steps = append(q.steps, selection{op: keysSorted})
-		case "keys_unsorted":
-			q.steps = append(q.steps, selection{op: keysUnsorted})
-		case "base64decode":
-			q.steps = append(q.steps, selection{op: decodeBase64})
-		case "hex":
-			q.steps = append(q.steps, selection{op: encodeHex})
-		case "to_entries":
-			q.steps = append(q.steps, selection{op: toEntries})
-		default:
-			return fmt.Errorf("unsupported filter: %s", t)
-		}
+		return compileFunc(t)
 	default:
-		return fmt.Errorf("unsupported filter: %s", t)
+		return nil, fmt.Errorf("unsupported filter: %s", t)
 	}
-	for _, suffix := range t.SuffixList {
-		switch {
-		case suffix.Optional:
-			// Identity emits no step. Its suffix must not affect the previous pipe.
-			if len(q.steps) > termStart {
-				q.steps[len(q.steps)-1].optional = true
-			}
-		case suffix.Iter:
-			q.steps = append(q.steps, selection{op: iterate})
-		case suffix.Index != nil:
-			if err := q.addIndex(suffix.Index); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported filter suffix: %s", suffix)
-		}
-	}
-	return nil
 }
 
-func (q *Query) addIndex(idx *gojq.Index) error {
-	step := selection{op: fieldLookup}
+func compileFunc(t *gojq.Term) (filter, error) {
+	switch t.Func.Name {
+	case "split":
+		if len(t.Func.Args) != 1 {
+			return nil, errors.New("split requires one literal string separator")
+		}
+		arg := t.Func.Args[0]
+		term := arg.Term
+		if hasDeclarations(arg) || term == nil || term.Type != gojq.TermTypeString || term.Str.Queries != nil || len(term.SuffixList) != 0 {
+			return nil, errors.New("split requires one literal string separator")
+		}
+		return splitFilter(term.Str.Str), nil
+	case "has", "select":
+		if len(t.Func.Args) != 1 {
+			return nil, fmt.Errorf("%s requires one argument", t.Func.Name)
+		}
+		arg, err := compile(t.Func.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		return argFilter(t.Func.Name == "has", arg), nil
+	}
+	if len(t.Func.Args) == 0 {
+		if fn, ok := builtins[t.Func.Name]; ok {
+			return fn, nil
+		}
+	}
+	return nil, fmt.Errorf("unsupported filter: %s", t)
+}
+
+var builtins = map[string]filter{
+	"not":           single(func(n node) (node, error) { return node{Kind: zon.Boolean, Value: !n.truthy()}, nil }),
+	"keys":          single(func(n node) (node, error) { return keys(n, true) }),
+	"keys_unsorted": single(func(n node) (node, error) { return keys(n, false) }),
+	"base64decode":  single(decodeBase64),
+	"hex":           single(encodeHex),
+	"to_entries":    single(toEntries),
+}
+
+func compileIndex(idx *gojq.Index) (filter, error) {
 	switch {
 	case idx.Name != "":
-		step.name = idx.Name
+		return fieldLookup(idx.Name), nil
 	case idx.Str != nil && idx.Str.Queries == nil:
-		step.name = idx.Str.Str
+		return fieldLookup(idx.Str.Str), nil
 	case idx.IsSlice:
 		start, err := sliceBound(idx.Start, 0)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		end, err := sliceBound(idx.End, math.MaxInt)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		step = selection{op: sliceString, start: start, end: end}
+		return sliceFilter(start, end), nil
 	case idx.Start != nil && !hasDeclarations(idx.Start) && idx.Start.Term != nil && len(idx.Start.Term.SuffixList) == 0:
 		t := idx.Start.Term
 		switch {
 		case t.Type == gojq.TermTypeString && t.Str.Queries == nil:
-			step.name = t.Str.Str
+			return fieldLookup(t.Str.Str), nil
 		case t.Type == gojq.TermTypeNumber && t.Number != "" && strings.Trim(t.Number, "0123456789") == "":
 			// ParseUint saturates on overflow. Such an index misses every Go slice.
-			step.op = elementLookup
-			step.index, _ = strconv.ParseUint(t.Number, 10, 64)
-		default:
-			return fmt.Errorf("unsupported filter index: %s", idx)
+			index, _ := strconv.ParseUint(t.Number, 10, 64)
+			return elementLookup(index), nil
 		}
-	default:
-		return fmt.Errorf("unsupported filter index: %s", idx)
 	}
-	q.steps = append(q.steps, step)
-	return nil
+	return nil, fmt.Errorf("unsupported filter index: %s", idx)
 }
 
 // A bound outside the native int range clamps to the edge of every Go string.
@@ -267,7 +331,7 @@ func byteOffset(bound, length int) int {
 	return min(max(bound, 0), length)
 }
 
-func (q *Query) addObject(obj *gojq.Object) error {
+func compileObject(obj *gojq.Object) (filter, error) {
 	seen := make(map[string]bool, len(obj.KeyVals))
 	fields := make([]objectField, 0, len(obj.KeyVals))
 	for _, kv := range obj.KeyVals {
@@ -278,121 +342,241 @@ func (q *Query) addObject(obj *gojq.Object) error {
 		case kv.KeyString != nil && kv.KeyString.Queries == nil:
 			name = kv.KeyString.Str
 		default:
-			return fmt.Errorf("unsupported filter object key: %s", kv)
+			return nil, fmt.Errorf("unsupported filter object key: %s", kv)
 		}
-		if !validName(name) || seen[name] {
-			return fmt.Errorf("invalid or duplicate object key %q", name)
+		if !zon.ValidName(name) || seen[name] {
+			return nil, fmt.Errorf("invalid or duplicate object key %q", name)
 		}
 		seen[name] = true
-		sub := &Query{steps: []selection{{op: fieldLookup, name: name}}}
+		sub := fieldLookup(name)
 		if kv.Val != nil {
-			sub = new(Query)
-			if err := sub.compile(kv.Val); err != nil {
-				return err
-			}
-		}
-		fields = append(fields, objectField{name: name, query: sub})
-	}
-	q.steps = append(q.steps, selection{op: buildObject, fields: fields})
-	return nil
-}
-
-// Select returns one complete typed AST JSON document per match in source order.
-// A failed selection returns no results, including when an earlier item matched.
-func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
-	root, err := encode(v)
-	if err != nil {
-		return nil, err
-	}
-	current, err := q.eval(root)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]json.RawMessage, len(current))
-	for i, n := range current {
-		data, err := json.Marshal(n)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = data
-	}
-	return out, nil
-}
-
-func (q *Query) eval(root node) ([]node, error) {
-	var out []node
-	for n, err := range q.stepsFrom(root) {
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, nil
-}
-
-// Send each result through the rest of the pipe before advancing its source.
-// A grouped optional filter can then retain results emitted before an error.
-func (q Query) stepsFrom(n node) iter.Seq2[node, error] {
-	return func(yield func(node, error) bool) {
-		if len(q.steps) == 0 {
-			yield(n, nil)
-			return
-		}
-		step := q.steps[0]
-		rest := Query{steps: q.steps[1:]}
-		for v, err := range step.results(n) {
+			var err error
+			sub, err = compile(kv.Val)
 			if err != nil {
-				if !step.optional {
-					yield(node{}, err)
-				}
-				return
-			}
-			for result, err := range rest.stepsFrom(v) {
-				if !yield(result, err) || err != nil {
-					return
-				}
+				return nil, err
 			}
 		}
+		fields = append(fields, objectField{name: name, run: sub})
+	}
+	return buildObject(fields), nil
+}
+
+func (n node) truthy() bool {
+	return n.Kind != zon.Null && (n.Kind != zon.Boolean || n.Value.(bool))
+}
+
+func fieldLookup(name string) filter {
+	return single(func(n node) (node, error) {
+		switch n.Kind {
+		case zon.Object:
+			for _, f := range n.Value.([]field) {
+				// A literal jq string can only match a UTF-8 name. The
+				// codec represents every such name as a plain string.
+				if s, ok := f.Name.(string); ok && s == name {
+					return f.Value, nil
+				}
+			}
+		case zon.Empty, zon.Null:
+		default:
+			return node{}, fmt.Errorf("cannot read field %q from %s", name, n.Kind)
+		}
+		return node{Kind: zon.Null}, nil
+	})
+}
+
+func elementLookup(index uint64) filter {
+	return single(func(n node) (node, error) {
+		switch n.Kind {
+		case zon.Array:
+			items := n.Value.([]node)
+			if index < uint64(len(items)) {
+				return items[index], nil
+			}
+		case zon.Empty, zon.Null:
+		default:
+			return node{}, fmt.Errorf("cannot read index %d from %s", index, n.Kind)
+		}
+		return node{Kind: zon.Null}, nil
+	})
+}
+
+func iterate(n node) ([]node, error) {
+	switch n.Kind {
+	case zon.Array:
+		return n.Value.([]node), nil
+	case zon.Object:
+		fields := n.Value.([]field)
+		out := make([]node, len(fields))
+		for i, f := range fields {
+			out[i] = f.Value
+		}
+		return out, nil
+	case zon.Empty:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("cannot iterate over %s", n.Kind)
 	}
 }
 
-func (s selection) results(n node) iter.Seq2[node, error] {
-	switch s.op {
-	case group:
-		return s.sub.stepsFrom(n)
-	case binaryFilter:
-		switch s.operator {
-		case gojq.OpComma:
-			return func(yield func(node, error) bool) {
-				for _, branch := range []*Query{s.left, s.sub} {
-					for item, err := range branch.stepsFrom(n) {
-						if !yield(item, err) || err != nil {
-							return
-						}
-					}
-				}
-			}
-		case gojq.OpAnd, gojq.OpOr:
-			return s.logic(n)
-		default:
-			return s.compare(n)
+func keys(n node, sorted bool) (node, error) {
+	switch n.Kind {
+	case zon.Empty:
+		return node{Kind: zon.Empty}, nil
+	case zon.Array:
+		items := make([]node, len(n.Value.([]node)))
+		for i := range items {
+			items[i] = node{Kind: zon.Integer, Value: strconv.Itoa(i)}
 		}
-	case hasKey, selectInput:
+		return node{Kind: zon.Array, Value: items}, nil
+	case zon.Object:
+		fields := n.Value.([]field)
+		items := make([]node, len(fields))
+		for i, f := range fields {
+			items[i] = node{Kind: zon.String, Value: f.Name}
+		}
+		if sorted {
+			slices.SortFunc(items, func(a, b node) int {
+				return strings.Compare(nodeBytes(a.Value), nodeBytes(b.Value))
+			})
+		}
+		return node{Kind: zon.Array, Value: items}, nil
+	default:
+		return node{}, fmt.Errorf("cannot get keys of %s", n.Kind)
+	}
+}
+
+func sliceFilter(startBound, endBound int) filter {
+	return single(func(n node) (node, error) {
+		if n.Kind != zon.String {
+			return node{}, fmt.Errorf("cannot slice %s as a string", n.Kind)
+		}
+		text := nodeBytes(n.Value)
+		start := byteOffset(startBound, len(text))
+		end := max(start, byteOffset(endBound, len(text)))
+		return node{Kind: zon.String, Value: byteText(text[start:end])}, nil
+	})
+}
+
+func splitFilter(sep string) filter {
+	return single(func(n node) (node, error) {
+		if n.Kind != zon.String {
+			return node{}, fmt.Errorf("split requires a string, got %s", n.Kind)
+		}
+		text := nodeBytes(n.Value)
+		if text == "" {
+			return node{Kind: zon.Empty}, nil
+		}
+		parts := strings.Split(text, sep)
+		items := make([]node, len(parts))
+		for i, part := range parts {
+			items[i] = node{Kind: zon.String, Value: byteText(part)}
+		}
+		return node{Kind: zon.Array, Value: items}, nil
+	})
+}
+
+func decodeBase64(n node) (node, error) {
+	if n.Kind != zon.String {
+		return node{}, fmt.Errorf("base64decode requires a string, got %s", n.Kind)
+	}
+	input := nodeBytes(n.Value)
+	enc := base64.StdEncoding
+	if strings.ContainsAny(input, "-_") {
+		enc = base64.URLEncoding
+	}
+	if !strings.Contains(input, "=") {
+		enc = enc.WithPadding(base64.NoPadding)
+	}
+	decoded, err := enc.DecodeString(input)
+	if err != nil {
+		return node{}, fmt.Errorf("base64decode: %w", err)
+	}
+	return node{Kind: zon.String, Value: byteText(string(decoded))}, nil
+}
+
+func encodeHex(n node) (node, error) {
+	if n.Kind != zon.String {
+		return node{}, fmt.Errorf("hex requires a string, got %s", n.Kind)
+	}
+	return node{Kind: zon.String, Value: hex.EncodeToString([]byte(nodeBytes(n.Value)))}, nil
+}
+
+func toEntries(n node) (node, error) {
+	entry := func(key, val node) node {
+		return node{Kind: zon.Object, Value: []field{{Name: "key", Value: key}, {Name: "value", Value: val}}}
+	}
+	switch n.Kind {
+	case zon.Empty:
+		return node{Kind: zon.Empty}, nil
+	case zon.Array:
+		elems := n.Value.([]node)
+		items := make([]node, len(elems))
+		for i, elem := range elems {
+			items[i] = entry(node{Kind: zon.Integer, Value: strconv.Itoa(i)}, elem)
+		}
+		return node{Kind: zon.Array, Value: items}, nil
+	case zon.Object:
+		fields := n.Value.([]field)
+		items := make([]node, len(fields))
+		for i, f := range fields {
+			items[i] = entry(node{Kind: zon.String, Value: f.Name}, f.Value)
+		}
+		return node{Kind: zon.Array, Value: items}, nil
+	default:
+		return node{}, fmt.Errorf("cannot convert %s to entries", n.Kind)
+	}
+}
+
+func collectFilter(sub filter) filter {
+	return single(func(n node) (node, error) {
+		items, err := evalAll(sub, n)
+		if err != nil {
+			return node{}, err
+		}
+		if len(items) == 0 {
+			return node{Kind: zon.Empty}, nil
+		}
+		return node{Kind: zon.Array, Value: items}, nil
+	})
+}
+
+func buildObject(spec []objectField) filter {
+	return single(func(n node) (node, error) {
+		if len(spec) == 0 {
+			return node{Kind: zon.Empty}, nil
+		}
+		fields := make([]field, len(spec))
+		for i, f := range spec {
+			vals, err := evalAll(f.run, n)
+			if err != nil {
+				return node{}, err
+			}
+			if len(vals) != 1 {
+				return node{}, fmt.Errorf("object field %q produced %d values (expected 1)", f.name, len(vals))
+			}
+			fields[i] = field{Name: f.name, Value: vals[0]}
+		}
+		return node{Kind: zon.Object, Value: fields}, nil
+	})
+}
+
+func argFilter(isHas bool, arg filter) filter {
+	return func(n node) iter.Seq2[node, error] {
 		return func(yield func(node, error) bool) {
-			for arg, err := range s.sub.stepsFrom(n) {
+			for a, err := range arg(n) {
 				if err != nil {
 					yield(node{}, err)
 					return
 				}
 				value := n
-				if s.op == hasKey {
-					found, err := has(n, arg)
+				if isHas {
+					found, err := has(n, a)
 					if err != nil {
 						yield(node{}, err)
 						return
 					}
 					value = node{Kind: zon.Boolean, Value: found}
-				} else if !arg.truthy() {
+				} else if !a.truthy() {
 					continue
 				}
 				if !yield(value, nil) {
@@ -401,204 +585,6 @@ func (s selection) results(n node) iter.Seq2[node, error] {
 			}
 		}
 	}
-	return func(yield func(node, error) bool) {
-		items, err := s.apply(n)
-		if err != nil {
-			yield(node{}, err)
-			return
-		}
-		for _, item := range items {
-			if !yield(item, nil) {
-				return
-			}
-		}
-	}
-}
-
-func (n node) truthy() bool {
-	return n.Kind != zon.Null && (n.Kind != zon.Boolean || n.Value.(bool))
-}
-
-func (s selection) apply(n node) ([]node, error) {
-	var out []node
-	missing := node{Kind: zon.Null}
-	switch s.op {
-	case literal:
-		return append(out, s.value), nil
-	case negate:
-		return append(out, node{Kind: zon.Boolean, Value: !n.truthy()}), nil
-	case fieldLookup:
-		switch n.Kind {
-		case zon.Object:
-			for _, f := range n.Value.([]field) {
-				// A literal jq string can only match a UTF-8 name. The
-				// codec represents every such name as a plain string.
-				if name, ok := f.Name.(string); ok && name == s.name {
-					return append(out, f.Value), nil
-				}
-			}
-		case zon.Empty, zon.Null:
-		default:
-			return nil, fmt.Errorf("cannot read field %q from %s", s.name, n.Kind)
-		}
-	case elementLookup:
-		switch n.Kind {
-		case zon.Array:
-			items := n.Value.([]node)
-			if s.index < uint64(len(items)) {
-				return append(out, items[s.index]), nil
-			}
-		case zon.Empty, zon.Null:
-		default:
-			return nil, fmt.Errorf("cannot read index %d from %s", s.index, n.Kind)
-		}
-	case iterate:
-		switch n.Kind {
-		case zon.Array:
-			return append(out, n.Value.([]node)...), nil
-		case zon.Object:
-			for _, f := range n.Value.([]field) {
-				out = append(out, f.Value)
-			}
-			return out, nil
-		case zon.Empty:
-			return out, nil
-		default:
-			return nil, fmt.Errorf("cannot iterate over %s", n.Kind)
-		}
-	case keysSorted, keysUnsorted:
-		switch n.Kind {
-		case zon.Empty:
-			return append(out, node{Kind: zon.Empty}), nil
-		case zon.Array:
-			elems := n.Value.([]node)
-			items := make([]node, len(elems))
-			for i := range elems {
-				items[i] = node{Kind: zon.Integer, Value: strconv.Itoa(i)}
-			}
-			return append(out, node{Kind: zon.Array, Value: items}), nil
-		case zon.Object:
-			fields := n.Value.([]field)
-			items := make([]node, len(fields))
-			for i, f := range fields {
-				items[i] = node{Kind: zon.String, Value: f.Name}
-			}
-			if s.op == keysSorted {
-				slices.SortFunc(items, func(a, b node) int {
-					return strings.Compare(nodeBytes(a.Value), nodeBytes(b.Value))
-				})
-			}
-			return append(out, node{Kind: zon.Array, Value: items}), nil
-		default:
-			return nil, fmt.Errorf("cannot get keys of %s", n.Kind)
-		}
-	case sliceString:
-		if n.Kind != zon.String {
-			return nil, fmt.Errorf("cannot slice %s as a string", n.Kind)
-		}
-		text := nodeBytes(n.Value)
-		start := byteOffset(s.start, len(text))
-		end := max(start, byteOffset(s.end, len(text)))
-		return append(out, node{Kind: zon.String, Value: byteText(text[start:end])}), nil
-	case splitString:
-		if n.Kind != zon.String {
-			return nil, fmt.Errorf("split requires a string, got %s", n.Kind)
-		}
-		text := nodeBytes(n.Value)
-		if text == "" {
-			return append(out, node{Kind: zon.Empty}), nil
-		}
-		parts := strings.Split(text, s.name)
-		items := make([]node, len(parts))
-		for i, part := range parts {
-			items[i] = node{Kind: zon.String, Value: byteText(part)}
-		}
-		return append(out, node{Kind: zon.Array, Value: items}), nil
-	case decodeBase64:
-		if n.Kind != zon.String {
-			return nil, fmt.Errorf("base64decode requires a string, got %s", n.Kind)
-		}
-		input := nodeBytes(n.Value)
-		enc := base64.StdEncoding
-		if strings.ContainsAny(input, "-_") {
-			enc = base64.URLEncoding
-		}
-		if !strings.Contains(input, "=") {
-			enc = enc.WithPadding(base64.NoPadding)
-		}
-		decoded, err := enc.DecodeString(input)
-		if err != nil {
-			return nil, fmt.Errorf("base64decode: %w", err)
-		}
-		return append(out, node{Kind: zon.String, Value: byteText(string(decoded))}), nil
-	case encodeHex:
-		if n.Kind != zon.String {
-			return nil, fmt.Errorf("hex requires a string, got %s", n.Kind)
-		}
-		return append(out, node{Kind: zon.String, Value: hex.EncodeToString([]byte(nodeBytes(n.Value)))}), nil
-	case toEntries:
-		switch n.Kind {
-		case zon.Empty:
-			return append(out, node{Kind: zon.Empty}), nil
-		case zon.Array:
-			elems := n.Value.([]node)
-			items := make([]node, len(elems))
-			for i, elem := range elems {
-				items[i] = node{
-					Kind: zon.Object,
-					Value: []field{
-						{Name: "key", Value: node{Kind: zon.Integer, Value: strconv.Itoa(i)}},
-						{Name: "value", Value: elem},
-					},
-				}
-			}
-			return append(out, node{Kind: zon.Array, Value: items}), nil
-		case zon.Object:
-			fields := n.Value.([]field)
-			items := make([]node, len(fields))
-			for i, f := range fields {
-				items[i] = node{
-					Kind: zon.Object,
-					Value: []field{
-						{Name: "key", Value: node{Kind: zon.String, Value: f.Name}},
-						{Name: "value", Value: f.Value},
-					},
-				}
-			}
-			return append(out, node{Kind: zon.Array, Value: items}), nil
-		default:
-			return nil, fmt.Errorf("cannot convert %s to entries", n.Kind)
-		}
-	case collect:
-		if s.sub == nil {
-			return append(out, node{Kind: zon.Empty}), nil
-		}
-		items, err := s.sub.eval(n)
-		if err != nil {
-			return nil, err
-		}
-		if len(items) == 0 {
-			return append(out, node{Kind: zon.Empty}), nil
-		}
-		return append(out, node{Kind: zon.Array, Value: items}), nil
-	case buildObject:
-		if len(s.fields) == 0 {
-			return append(out, node{Kind: zon.Empty}), nil
-		}
-		fields := make([]field, len(s.fields))
-		for i, f := range s.fields {
-			vals, err := f.query.eval(n)
-			if err != nil {
-				return nil, err
-			}
-			if len(vals) != 1 {
-				return nil, fmt.Errorf("object field %q produced %d values (expected 1)", f.name, len(vals))
-			}
-			fields[i] = field{Name: f.name, Value: vals[0]}
-		}
-		return append(out, node{Kind: zon.Object, Value: fields}), nil
-	}
-	return append(out, missing), nil
 }
 
 func nodeBytes(v any) string {

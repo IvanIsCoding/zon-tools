@@ -41,12 +41,7 @@ func scalarLiteral(t *gojq.Term) (node, error) {
 	if !ok {
 		return node{}, fmt.Errorf("invalid numeric literal %q", number)
 	}
-	text := strconv.FormatFloat(f, 'e', -1, 64)
-	if text == "+Inf" {
-		text = "inf"
-	} else if text == "-Inf" {
-		text = "-inf"
-	}
+	text := strings.NewReplacer("+Inf", "inf", "-Inf", "-inf").Replace(strconv.FormatFloat(f, 'e', -1, 64))
 	return node{Kind: zon.Float, Value: text}, nil
 }
 
@@ -112,63 +107,58 @@ func comparisonValue(n node) any {
 	}
 }
 
-func (s selection) logic(n node) iter.Seq2[node, error] {
-	return func(yield func(node, error) bool) {
-		for left, err := range s.left.stepsFrom(n) {
-			if err != nil {
-				yield(node{}, err)
-				return
-			}
-			value := left.truthy()
-			if (s.operator == gojq.OpAnd && !value) || (s.operator == gojq.OpOr && value) {
-				if !yield(node{Kind: zon.Boolean, Value: value}, nil) {
-					return
-				}
-				continue
-			}
-			for right, err := range s.sub.stepsFrom(n) {
+func logic(op gojq.Operator, left, right filter) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			for l, err := range left(n) {
 				if err != nil {
 					yield(node{}, err)
 					return
 				}
-				if !yield(node{Kind: zon.Boolean, Value: right.truthy()}, nil) {
-					return
+				value := l.truthy()
+				if (op == gojq.OpAnd && !value) || (op == gojq.OpOr && value) {
+					if !yield(node{Kind: zon.Boolean, Value: value}, nil) {
+						return
+					}
+					continue
+				}
+				for r, err := range right(n) {
+					if err != nil {
+						yield(node{}, err)
+						return
+					}
+					if !yield(node{Kind: zon.Boolean, Value: r.truthy()}, nil) {
+						return
+					}
 				}
 			}
 		}
 	}
 }
 
-func (s selection) compare(n node) iter.Seq2[node, error] {
-	return func(yield func(node, error) bool) {
-		for r, err := range s.sub.stepsFrom(n) {
-			if err != nil {
-				yield(node{}, err)
-				return
-			}
-			for l, err := range s.left.stepsFrom(n) {
+func compare(op gojq.Operator, left, right filter) filter {
+	return func(n node) iter.Seq2[node, error] {
+		return func(yield func(node, error) bool) {
+			for r, err := range right(n) {
 				if err != nil {
 					yield(node{}, err)
 					return
 				}
-				c := gojq.Compare(comparisonValue(l), comparisonValue(r))
-				var match bool
-				switch s.operator {
-				case gojq.OpEq:
-					match = c == 0
-				case gojq.OpNe:
-					match = c != 0
-				case gojq.OpLt:
-					match = c < 0
-				case gojq.OpLe:
-					match = c <= 0
-				case gojq.OpGt:
-					match = c > 0
-				case gojq.OpGe:
-					match = c >= 0
-				}
-				if !yield(node{Kind: zon.Boolean, Value: match}, nil) {
-					return
+				for l, err := range left(n) {
+					if err != nil {
+						yield(node{}, err)
+						return
+					}
+					c := gojq.Compare(comparisonValue(l), comparisonValue(r))
+					match := (op == gojq.OpEq && c == 0) ||
+						(op == gojq.OpNe && c != 0) ||
+						(op == gojq.OpLt && c < 0) ||
+						(op == gojq.OpLe && c <= 0) ||
+						(op == gojq.OpGt && c > 0) ||
+						(op == gojq.OpGe && c >= 0)
+					if !yield(node{Kind: zon.Boolean, Value: match}, nil) {
+						return
+					}
 				}
 			}
 		}

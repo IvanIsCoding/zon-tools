@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
@@ -53,7 +52,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	render, ok := resolveFormat(*format, *asJSON, raw, stderr)
+	mode, ok := resolveFormat(*format, *asJSON, raw, stderr)
 	if !ok {
 		return 2
 	}
@@ -76,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var status int
 	if err == nil {
-		status, err = selectValues(src, q, render, stdout, exitStatus, terminator)
+		status, err = selectValues(src, q, mode, stdout, exitStatus, terminator)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "zonq: %s: %v\n", path, err)
@@ -88,48 +87,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return status
 }
 
-func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (func([]byte) ([]byte, error), bool) {
-	chosen := 0
+func resolveFormat(format string, asJSON, raw bool, stderr io.Writer) (string, bool) {
+	modes := make([]string, 0, 3)
 	if format != "" {
-		chosen++
+		modes = append(modes, format)
 	}
 	if asJSON {
-		chosen++
+		modes = append(modes, "json")
 	}
 	if raw {
-		chosen++
+		modes = append(modes, "raw")
 	}
-	if chosen > 1 {
+	if len(modes) > 1 {
 		fmt.Fprintln(stderr, "zonq: choose only one of --format, --json, or --raw-output")
-		return nil, false
+		return "", false
 	}
-	mode := format
-	switch {
-	case asJSON:
-		mode = "json"
-	case raw:
-		mode = "raw"
-	case mode == "":
-		mode = "zon"
+	mode := "zon"
+	if len(modes) == 1 {
+		mode = modes[0]
 	}
 	switch mode {
-	case "zon":
-		return astjson.Render, true
-	case "json":
-		return nil, true
-	case "raw":
-		return renderRaw, true
-	case "plain":
-		return renderPlain, true
-	case "ident":
-		return renderIdent, true
+	case "zon", "json", "raw", "plain", "ident":
+		return mode, true
 	default:
 		fmt.Fprintf(stderr, "zonq: unknown format %q (expected zon, json, raw, plain, or ident)\n", mode)
-		return nil, false
+		return "", false
 	}
 }
 
-func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, error), stdout io.Writer, exitStatus bool, terminator byte) (int, error) {
+func selectValues(src []byte, q *astjson.Query, mode string, stdout io.Writer, exitStatus bool, terminator byte) (int, error) {
 	v, err := zon.Parse(src)
 	if err != nil {
 		return 0, err
@@ -153,12 +139,9 @@ func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, err
 	}
 	var out bytes.Buffer
 	for _, result := range results {
-		data := []byte(result)
-		if render != nil {
-			data, err = render(data)
-			if err != nil {
-				return 0, err
-			}
+		data, err := renderResult(mode, result)
+		if err != nil {
+			return 0, err
 		}
 		if terminator == 0 && bytes.IndexByte(data, 0) >= 0 {
 			return 0, errors.New("rendered result contains a NUL byte with --null-output")
@@ -170,38 +153,31 @@ func selectValues(src []byte, q *astjson.Query, render func([]byte) ([]byte, err
 	return status, err
 }
 
-func renderRaw(data []byte) ([]byte, error) {
+func renderResult(mode string, data []byte) ([]byte, error) {
+	if mode == "json" {
+		return data, nil
+	}
 	v, err := astjson.Unmarshal(data)
 	if err != nil {
 		return nil, err
 	}
-	if v.Kind == zon.String {
-		return []byte(v.Text), nil
+	switch mode {
+	case "raw":
+		if v.Kind == zon.String {
+			return []byte(v.Text), nil
+		}
+	case "plain":
+		if v.Kind == zon.String || v.Kind == zon.Enum {
+			return []byte(v.Text), nil
+		}
+	case "ident":
+		if v.Kind != zon.String && v.Kind != zon.Enum {
+			return nil, fmt.Errorf("cannot format %s as ZON identifier", v.Kind)
+		}
+		if !zon.ValidName(v.Text) {
+			return nil, fmt.Errorf("cannot format %q as ZON identifier", v.Text)
+		}
+		return []byte(zon.FormatName(v.Text)), nil
 	}
 	return []byte(zon.Format(v)), nil
-}
-
-func renderPlain(data []byte) ([]byte, error) {
-	v, err := astjson.Unmarshal(data)
-	if err != nil {
-		return nil, err
-	}
-	if v.Kind == zon.String || v.Kind == zon.Enum {
-		return []byte(v.Text), nil
-	}
-	return []byte(zon.Format(v)), nil
-}
-
-func renderIdent(data []byte) ([]byte, error) {
-	v, err := astjson.Unmarshal(data)
-	if err != nil {
-		return nil, err
-	}
-	if v.Kind != zon.String && v.Kind != zon.Enum {
-		return nil, fmt.Errorf("cannot format %s as ZON identifier", v.Kind)
-	}
-	if v.Text == "" || strings.IndexByte(v.Text, 0) >= 0 {
-		return nil, fmt.Errorf("cannot format %q as ZON identifier", v.Text)
-	}
-	return []byte(zon.FormatName(v.Text)), nil
 }

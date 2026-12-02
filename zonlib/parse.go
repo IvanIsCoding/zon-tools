@@ -127,13 +127,16 @@ func reduceTree(src []byte, source string, offsets []int, tree []token32, doc *D
 	return values[0].Value, nil
 }
 
+// ValidName reports whether s is a non-empty decoded ZON identifier or field name.
+func ValidName(s string) bool { return s != "" && strings.IndexByte(s, 0) < 0 }
+
 func parseName(raw string) (string, error) {
 	if raw[0] == '@' {
 		name, err := unquote(raw[1:])
 		if err != nil {
 			return "", err
 		}
-		if name == "" || strings.IndexByte(name, 0) >= 0 {
+		if !ValidName(name) {
 			return "", errName
 		}
 		return name, nil

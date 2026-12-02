@@ -124,6 +124,19 @@ func inlineCommentEnd(s string, end, limit int) int {
 	return end
 }
 
+// expandLine widens [start, end) to cover the whole line when nothing else
+// precedes start (within minStart) or follows end (before limit).
+func expandLine(s string, start, end, minStart, limit int) (int, int, bool) {
+	line := lineStart(s, start)
+	if line < minStart || strings.Trim(s[line:start], " \t") != "" {
+		return start, end, false
+	}
+	if n := strings.IndexByte(s[end:limit], '\n'); n >= 0 && strings.Trim(s[end:end+n], " \t\r") == "" {
+		return line, end + n + 1, true
+	}
+	return start, end, true
+}
+
 // removeEntry removes the entry and its comma independently when comments
 // occupy the gap between them. Own-line comments in that gap survive.
 func (e *editor) removeEntry(v zon.Value, index int) string {
@@ -140,12 +153,9 @@ func (e *editor) removeEntry(v zon.Value, index int) string {
 		end = comma + 1
 	}
 	end = inlineCommentEnd(s, end, limit)
-	line := lineStart(s, start)
-	if strings.Trim(s[line:start], " \t") == "" {
-		if n := strings.IndexByte(s[end:limit], '\n'); n >= 0 && strings.Trim(s[end:end+n], " \t\r") == "" {
-			start, end = line, end+n+1
-		}
-	} else if index+1 < len(items) {
+	var lineOwned bool
+	start, end, lineOwned = expandLine(s, start, end, 0, limit)
+	if !lineOwned && index+1 < len(items) {
 		end += len(s[end:limit]) - len(strings.TrimLeft(s[end:limit], " \t"))
 	}
 	// Drop the horizontal gap owned by the deleted last entry.
@@ -157,13 +167,7 @@ func (e *editor) removeEntry(v zon.Value, index int) string {
 	if comma >= end {
 		// A comment separates the value from its comma. Remove the
 		// delimiter's own inline comment while retaining standalone lines.
-		commaEnd := inlineCommentEnd(s, comma+1, limit)
-		commaStart := comma
-		if first := lineStart(s, comma); first >= end && strings.Trim(s[first:comma], " \t") == "" {
-			if n := strings.IndexByte(s[commaEnd:limit], '\n'); n >= 0 && strings.Trim(s[commaEnd:commaEnd+n], " \t\r") == "" {
-				commaStart, commaEnd = first, commaEnd+n+1
-			}
-		}
+		commaStart, commaEnd, _ := expandLine(s, comma, inlineCommentEnd(s, comma+1, limit), end, limit)
 		s = splice(s, commaStart, commaEnd, "")
 	}
 	s = splice(s, start, end, "")

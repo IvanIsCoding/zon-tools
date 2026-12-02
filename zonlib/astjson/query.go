@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +36,9 @@ const (
 	literal
 	hasKey
 	selectInput
-	compareValues
+	binaryFilter
+	group
+	negate
 )
 
 type objectField struct {
@@ -44,20 +47,21 @@ type objectField struct {
 }
 
 type selection struct {
-	op         operation
-	optional   bool
-	name       string
-	index      uint64
-	sub        *Query
-	value      node
-	comparison gojq.Operator
-	left       *Query
-	fields     []objectField
+	op       operation
+	optional bool
+	name     string
+	index    uint64
+	sub      *Query
+	value    node
+	operator gojq.Operator
+	left     *Query
+	fields   []objectField
 }
 
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
-// has, select, scalar comparisons, base64decode, hex, optional suffixes (?), and pipes.
+// has, select, scalar comparisons, base64decode, hex, optional suffixes (?), pipes, grouping, comma,
+// and the boolean filters and, or, and not.
 func CompileQuery(filter string) (*Query, error) {
 	ast, err := gojq.Parse(filter)
 	if err != nil {
@@ -81,7 +85,7 @@ func (q *Query) compile(ast *gojq.Query) error {
 	t := ast.Term
 	if t == nil {
 		switch ast.Op {
-		case gojq.OpEq, gojq.OpNe, gojq.OpLt, gojq.OpLe, gojq.OpGt, gojq.OpGe:
+		case gojq.OpComma, gojq.OpAnd, gojq.OpOr, gojq.OpEq, gojq.OpNe, gojq.OpLt, gojq.OpLe, gojq.OpGt, gojq.OpGe:
 			left, right := new(Query), new(Query)
 			if err := left.compile(ast.Left); err != nil {
 				return err
@@ -89,7 +93,7 @@ func (q *Query) compile(ast *gojq.Query) error {
 			if err := right.compile(ast.Right); err != nil {
 				return err
 			}
-			q.steps = append(q.steps, selection{op: compareValues, comparison: ast.Op, left: left, sub: right})
+			q.steps = append(q.steps, selection{op: binaryFilter, operator: ast.Op, left: left, sub: right})
 			return nil
 		}
 		if ast.Op != gojq.OpPipe || ast.Left == nil || ast.Right == nil {
@@ -109,6 +113,12 @@ func (q *Query) compile(ast *gojq.Query) error {
 			return err
 		}
 		q.steps = append(q.steps, selection{op: literal, value: v})
+	case gojq.TermTypeQuery:
+		sub := new(Query)
+		if err := sub.compile(t.Query); err != nil {
+			return err
+		}
+		q.steps = append(q.steps, selection{op: group, sub: sub})
 	case gojq.TermTypeIndex:
 		if err := q.addIndex(t.Index); err != nil {
 			return err
@@ -146,6 +156,8 @@ func (q *Query) compile(ast *gojq.Query) error {
 			return fmt.Errorf("unsupported filter: %s", t)
 		}
 		switch t.Func.Name {
+		case "not":
+			q.steps = append(q.steps, selection{op: negate})
 		case "keys":
 			q.steps = append(q.steps, selection{op: keysSorted})
 		case "keys_unsorted":
@@ -261,50 +273,113 @@ func (q *Query) Select(v zon.Value) ([]json.RawMessage, error) {
 }
 
 func (q *Query) eval(root node) ([]node, error) {
-	current := []node{root}
-	for _, step := range q.steps {
-		var next []node
-		for _, n := range current {
-			result, err := step.apply(n, next)
-			if err != nil {
-				if step.optional {
-					continue
-				}
-				return nil, err
-			}
-			next = result
+	var out []node
+	for n, err := range q.stepsFrom(root) {
+		if err != nil {
+			return nil, err
 		}
-		current = next
+		out = append(out, n)
 	}
-	return current, nil
+	return out, nil
 }
 
-func (s selection) apply(n node, out []node) ([]node, error) {
+// Send each result through the rest of the pipe before advancing its source.
+// A grouped optional filter can then retain results emitted before an error.
+func (q Query) stepsFrom(n node) iter.Seq2[node, error] {
+	return func(yield func(node, error) bool) {
+		if len(q.steps) == 0 {
+			yield(n, nil)
+			return
+		}
+		step := q.steps[0]
+		rest := Query{steps: q.steps[1:]}
+		for v, err := range step.results(n) {
+			if err != nil {
+				if !step.optional {
+					yield(node{}, err)
+				}
+				return
+			}
+			for result, err := range rest.stepsFrom(v) {
+				if !yield(result, err) || err != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s selection) results(n node) iter.Seq2[node, error] {
+	switch s.op {
+	case group:
+		return s.sub.stepsFrom(n)
+	case binaryFilter:
+		switch s.operator {
+		case gojq.OpComma:
+			return func(yield func(node, error) bool) {
+				for _, branch := range []*Query{s.left, s.sub} {
+					for item, err := range branch.stepsFrom(n) {
+						if !yield(item, err) || err != nil {
+							return
+						}
+					}
+				}
+			}
+		case gojq.OpAnd, gojq.OpOr:
+			return s.logic(n)
+		default:
+			return s.compare(n)
+		}
+	case hasKey, selectInput:
+		return func(yield func(node, error) bool) {
+			for arg, err := range s.sub.stepsFrom(n) {
+				if err != nil {
+					yield(node{}, err)
+					return
+				}
+				value := n
+				if s.op == hasKey {
+					found, err := has(n, arg)
+					if err != nil {
+						yield(node{}, err)
+						return
+					}
+					value = node{Kind: zon.Boolean, Value: found}
+				} else if !arg.truthy() {
+					continue
+				}
+				if !yield(value, nil) {
+					return
+				}
+			}
+		}
+	}
+	return func(yield func(node, error) bool) {
+		items, err := s.apply(n)
+		if err != nil {
+			yield(node{}, err)
+			return
+		}
+		for _, item := range items {
+			if !yield(item, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (n node) truthy() bool {
+	return n.Kind != zon.Null && (n.Kind != zon.Boolean || n.Value.(bool))
+}
+
+func (s selection) apply(n node) ([]node, error) {
+	var out []node
 	missing := node{Kind: zon.Null}
 	switch s.op {
 	case literal:
 		return append(out, s.value), nil
-	case compareValues:
-		return s.compare(n, out)
-	case hasKey, selectInput:
-		args, err := s.sub.eval(n)
-		if err != nil {
-			return nil, err
-		}
-		for _, arg := range args {
-			if s.op == selectInput {
-				if arg.Kind != zon.Null && !(arg.Kind == zon.Boolean && !arg.Value.(bool)) {
-					out = append(out, n)
-				}
-			} else {
-				found, err := has(n, arg)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, node{Kind: zon.Boolean, Value: found})
-			}
-		}
-		return out, nil
+	case negate:
+		return append(out, node{Kind: zon.Boolean, Value: !n.truthy()}), nil
 	case fieldLookup:
 		switch n.Kind {
 		case zon.Object:

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	zon "github.com/IvanIsCoding/zon-tools/zonlib"
 	"github.com/IvanIsCoding/zon-tools/zonlib/astjson"
 	"github.com/IvanIsCoding/zon-tools/zonlib/edit"
+	"github.com/itchyny/gojq"
 )
 
 func invoke(args []string, src string) (int, string, string) {
@@ -85,6 +87,8 @@ func TestSelections(t *testing.T) {
 		{`.{ .flags = .{} }`, "select(.flags[])", "", false},
 		{`.{ .{ .name = .debug }, .{ .name = .release } }`, `.[] | select(.name == "debug") | .name`, ".debug\n", false},
 		{`.{ 900719925474099312345, 900719925474099312346 }`, ".[] | select(. > 900719925474099312345)", "900719925474099312346\n", false},
+		{values, `[.count, .raw, .["missing"]]`, ".{ 900719925474099312345, \"\\xff\", null }\n", false},
+		{`.{ .blue, 0, "", .{}, false, null }`, ".[] | not", "false\nfalse\nfalse\nfalse\ntrue\ntrue\n", false},
 		{values, ".[]", `{"kind":"enum","value":"blue"}
 {"kind":"integer","value":"900719925474099312345"}
 {"kind":"float","value":"-0x1.fp-3"}
@@ -116,9 +120,43 @@ func TestSelections(t *testing.T) {
 	}
 }
 
+// These filters produce only numbers and booleans, so their text output can be
+// compared directly across JSON and ZON.
+func TestStreamOperatorsAgainstGojq(t *testing.T) {
+	input := map[string]any{"a": []any{0, false, nil}, "b": []any{true, false}, "none": []any{}}
+	const src = `.{ .a = .{ 0, false, null }, .b = .{ true, false }, .none = .{} }`
+	for _, filter := range []string{
+		".a[], .b[], .a[] | not", ".a[] | (., .) | not",
+		".a[] and .b[]", ".a[] or .b[]", ".none[] and .bad[]",
+		".a[] and .none[]", ".a[] or .none[]", "false and .bad[]", "true or .bad[]",
+		"true or false and false", "((true or false) and false)",
+		"(.a, .b)[0]", "(1, .bad[], 2)?", "(1, 2 | .bad)?",
+		"select(has(\"a\") and (.missing | not)) | .a[0]",
+	} {
+		t.Run(filter, func(t *testing.T) {
+			q, err := gojq.Parse(filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want strings.Builder
+			results := q.Run(input)
+			for v, ok := results.Next(); ok; v, ok = results.Next() {
+				if err, ok := v.(error); ok {
+					t.Fatal(err)
+				}
+				fmt.Fprintln(&want, v)
+			}
+			code, out, diag := invoke([]string{filter}, src)
+			if code != 0 || out != want.String() || diag != "" {
+				t.Fatalf("got %d %q %s, want %q", code, out, diag, want.String())
+			}
+		})
+	}
+}
+
 func TestUnsupportedFilters(t *testing.T) {
 	for _, filter := range []string{
-		"..", ".x = 1", ".x += 1", "map(.)", ".x | length", ".x,.y",
+		"..", ".x = 1", ".x += 1", "map(.)", ".x | length", "false and length", "true or (1 + 2)", "not(.)",
 		".x[.y]", ".x[1:]", " .[-1]", ".[1.5]", ".x[0?]", `.["x\(.)"]`, `."x\(.)"`,
 		"def x: .; .", "include \"x\"; .", "import \"x\" as m; .", ". as $x | .",
 		".[] | .[def x: 1; 0]",
@@ -141,6 +179,9 @@ func TestErrors(t *testing.T) {
 		{".a.b?", "1", `field "a" from integer`, 1},
 		{".a? | .b", ".{ .a = 1 }", `field "b" from integer`, 1},
 		{".a | .?", "1", `field "a" from integer`, 1},
+		{"true and .bad[]", "null", "iterate over null", 1},
+		{"false or .bad[]", "null", "iterate over null", 1},
+		{"1, .bad[]", "null", "iterate over null", 1},
 		{"has", "null", "one argument", 2},
 		{"select(.x;.y)", "null", "one argument", 2},
 		{`has("x")`, ".{1}", "has", 1},

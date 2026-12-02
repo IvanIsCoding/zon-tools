@@ -3,6 +3,7 @@ package astjson
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"math/big"
 	"strconv"
 	"strings"
@@ -111,35 +112,65 @@ func comparisonValue(n node) any {
 	}
 }
 
-func (s selection) compare(n node, out []node) ([]node, error) {
-	right, err := s.sub.eval(n)
-	if err != nil || len(right) == 0 {
-		return out, err
-	}
-	left, err := s.left.eval(n)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range right {
-		for _, l := range left {
-			c := gojq.Compare(comparisonValue(l), comparisonValue(r))
-			var match bool
-			switch s.comparison {
-			case gojq.OpEq:
-				match = c == 0
-			case gojq.OpNe:
-				match = c != 0
-			case gojq.OpLt:
-				match = c < 0
-			case gojq.OpLe:
-				match = c <= 0
-			case gojq.OpGt:
-				match = c > 0
-			case gojq.OpGe:
-				match = c >= 0
+func (s selection) logic(n node) iter.Seq2[node, error] {
+	return func(yield func(node, error) bool) {
+		for left, err := range s.left.stepsFrom(n) {
+			if err != nil {
+				yield(node{}, err)
+				return
 			}
-			out = append(out, node{Kind: zon.Boolean, Value: match})
+			value := left.truthy()
+			if (s.operator == gojq.OpAnd && !value) || (s.operator == gojq.OpOr && value) {
+				if !yield(node{Kind: zon.Boolean, Value: value}, nil) {
+					return
+				}
+				continue
+			}
+			for right, err := range s.sub.stepsFrom(n) {
+				if err != nil {
+					yield(node{}, err)
+					return
+				}
+				if !yield(node{Kind: zon.Boolean, Value: right.truthy()}, nil) {
+					return
+				}
+			}
 		}
 	}
-	return out, nil
+}
+
+func (s selection) compare(n node) iter.Seq2[node, error] {
+	return func(yield func(node, error) bool) {
+		for r, err := range s.sub.stepsFrom(n) {
+			if err != nil {
+				yield(node{}, err)
+				return
+			}
+			for l, err := range s.left.stepsFrom(n) {
+				if err != nil {
+					yield(node{}, err)
+					return
+				}
+				c := gojq.Compare(comparisonValue(l), comparisonValue(r))
+				var match bool
+				switch s.operator {
+				case gojq.OpEq:
+					match = c == 0
+				case gojq.OpNe:
+					match = c != 0
+				case gojq.OpLt:
+					match = c < 0
+				case gojq.OpLe:
+					match = c <= 0
+				case gojq.OpGt:
+					match = c > 0
+				case gojq.OpGe:
+					match = c >= 0
+				}
+				if !yield(node{Kind: zon.Boolean, Value: match}, nil) {
+					return
+				}
+			}
+		}
+	}
 }

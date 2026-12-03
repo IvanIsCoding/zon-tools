@@ -30,6 +30,13 @@ func TestEdits(t *testing.T) {
 		{"multiline replacement", ".{.a=1}", `.{.a="one\x0atwo"}`, []string{"set", ".a", `\\one
 \\two`}},
 		{"multiline item", ".{.xs=.{\n  \\\\line\n}}", ".{.xs=.{\n  \\\\line\n  , 2\n}}", []string{"add", ".xs", "2"}},
+		{"multiline field", ".{\n  .a = \\\\line\n}", ".{\n  .a = \\\\line\n  , .b = 2\n}", []string{"set", ".b", "2"}},
+		{"multiline trailing comma preserved", ".{\n  .a = 1,\n}", ".{\n  .a = 1,\n  .b = 2,\n}", []string{"set", ".b", "2"}},
+		{"comment with punctuation in gap", ".{\n  // lead, {brace}\n  .a = 1 // mid, {brace}\n  ,\n}", ".{\n  // lead, {brace}\n  .a = 1 // mid, {brace}\n  ,\n  .b = 2,\n}", []string{"set", ".b", "2"}},
+		{"remove inline first with spacing", ".{.xs=.{ 1, 2 }}", ".{.xs=.{ 2 }}", []string{"remove", ".xs", "1"}},
+		{"remove line with trailing spaces", ".{\n  .a = 1,   \n  .b = 2,\n}", ".{\n  .b = 2,\n}", []string{"remove", ".a"}},
+		{"remove before commented next entry", ".{\n  .a = 1,\n  .b = 2, // keep\n}", ".{\n  .b = 2, // keep\n}", []string{"remove", ".a"}},
+		{"remove value from empty array", ".{.xs=.{}}", ".{.xs=.{}}", []string{"remove", ".xs", "1"}},
 		{"inline trailing comma", ".{ .a = 1, }", ".{ .a = 1, .b = 2, }", []string{"set", ".b", "2"}},
 		{"inline remove trailing spaces", ".{ .a = 1,   .b = 2 }", ".{ .a = 1 }", []string{"remove", ".b"}},
 	} {
@@ -60,6 +67,8 @@ func TestRejectedInputs(t *testing.T) {
 		{"invalid literal", []string{"set", ".version", `"unterminated`}, "set .version: zon:"},
 		{"add to scalar", []string{"add", ".version", "2"}, "add .version: expected array"},
 		{"remove value from scalar", []string{"remove", ".version", "1"}, "remove .version: expected array"},
+		{"too many remove args", []string{"remove", ".paths", "1", "2"}, "remove .paths: unexpected argument count"},
+		{"leading then", []string{"--then", "set", ".version", "2"}, "expected VERB PATH"},
 		{"incomplete batch", []string{"set", ".version", "2", "--then"}, "expected VERB PATH"},
 		{"invalid second edit", []string{"set", ".version", "2", "--then", "remove", ".paths[1]"}, "remove .paths[1]: array index 1 out of range"},
 	} {

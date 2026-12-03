@@ -379,6 +379,7 @@ func TestNullOutput(t *testing.T) {
 		{[]string{"-0", "-e", "."}, "false", "false\x00", 1, false},
 		{[]string{"-0", "-e", "."}, "null", "null\x00", 1, false},
 		{[]string{"-0", "-r", ".[]"}, `.{ "ok", "a\x00b" }`, "", 1, true},
+		{[]string{"-0", "-r", "."}, `"\x00a"`, "", 1, true},
 		{[]string{"-0", "-e", "--format=plain", ".[]"}, `.{ "ok", "a\x00b" }`, "", 5, true},
 		{[]string{"-r", "."}, `"a\x00b"`, "a\x00b\n", 0, false},
 	} {
@@ -386,5 +387,8 @@ func TestNullOutput(t *testing.T) {
 		if code != tc.status || out != tc.want || (diag != "") != tc.wantNulError || tc.wantNulError && !strings.Contains(diag, "NUL byte") {
 			t.Errorf("%v on %q: got %d, stdout %q, stderr %q", tc.args, tc.src, code, out, diag)
 		}
+	}
+	if code, out, diag := invoke(nil, ""); code != 2 || out != "" || diag == "" {
+		t.Fatalf("0 args: got code=%d out=%q diag=%q, want usage exit 2", code, out, diag)
 	}
 }

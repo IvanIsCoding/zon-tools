@@ -19,7 +19,7 @@ func parse(t *testing.T, src string) zon.Value {
 }
 
 func TestLiterals(t *testing.T) {
-	src := "\ufeff.{ // values\r\n null, false, true, .blue, .{}, 0b11, - 0o7, 0xFF_FF, 1e+23, -0.0, 0x1.fp-3, nan, inf, - // comment\n inf, 'a', '\\xff', 'λ', \"\\n\\r\\t\\\\'\\\"\", \"\\x00\\xff\\u{1f600}\",\n\\\\first\r\n \\\\second\n,}"
+	src := "\ufeff.{ // values\r\n null, false, true, .blue, .{}, 0b11, - 0o7, 0xFF_FF, 1e+23, -0.0, 0x1.fp-3, nan, inf, - // comment\n inf, 'a', '\\xff', 'λ', \"\\n\\r\\t\\\\'\\\"\", \"\\x00\\xff\\u{a}\\u{10ffff}\\u{1f600}\",\n\\\\first\r\n \\\\second\n,\n\\\\third\n,}"
 	values := parse(t, src).Elements
 
 	type expectation struct {
@@ -48,8 +48,9 @@ func TestLiterals(t *testing.T) {
 		{kind: zon.Character, char: 0xff},
 		{kind: zon.Character, char: 'λ'},
 		{kind: zon.String, text: "\n\r\t\\'\""},
-		{kind: zon.String, text: "\x00\xff😀"},
+		{kind: zon.String, text: "\x00\xff\n\U0010ffff😀"},
 		{kind: zon.String, text: "first\nsecond"},
+		{kind: zon.String, text: "third"},
 	}
 	if len(values) != len(want) {
 		t.Fatalf("got %d values, want %d", len(values), len(want))
@@ -116,6 +117,7 @@ func TestErrors(t *testing.T) {
 		{"surrogate unicode escape", `"\u{d800}"`},
 		{"out of range unicode escape", `"\u{110000}"`},
 		{"out of range char unicode escape", `'\u{110000}'`},
+		{"invalid char unicode escape", `'\u{zzzz}'`},
 		{"trailing char after unicode escape", `'\u{d800}x'`},
 		{"unknown bare identifier", "foo"},
 		{"bare undefined", "undefined"},
@@ -151,6 +153,23 @@ func TestErrors(t *testing.T) {
 	}
 	if got, want := e.Error(), "zon:2:3: duplicate field a"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+
+	var syn *zon.ParseError
+	if _, err := zon.Parse([]byte(".{\n  @\n}")); !errors.As(err, &syn) || syn.Line != 2 || syn.Column != 3 {
+		t.Fatalf("syntax error = %v, want line 2 col 3", err)
+	}
+}
+
+func TestFormat(t *testing.T) {
+	s := zon.Value{Kind: zon.String, Text: " \x1f~\x7f\ufffd"}
+	if got, want := zon.Format(s), `" \x1f~\x7f`+"\ufffd"+`"`; got != want {
+		t.Fatalf("Format(string) = %q, want %q", got, want)
+	}
+	nested := parse(t, `.{ .a = .{ .b = 1 } }`)
+	want := ".{\n    .a = .{\n        .b = 1,\n    },\n}"
+	if got := zon.Format(nested); got != want {
+		t.Fatalf("Format(nested) = %q, want %q", got, want)
 	}
 }
 

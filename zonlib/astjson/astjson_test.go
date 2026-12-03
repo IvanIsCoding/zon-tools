@@ -33,6 +33,9 @@ func TestUnmarshalErrors(t *testing.T) {
 	deep := strings.Repeat(`{"kind":"array","value":[`, 1026) +
 		`{"kind":"null","value":null}` +
 		strings.Repeat(`]}`, 1026)
+	deepObj := strings.Repeat(`{"kind":"object","value":[{"name":"a","value":`, 1026) +
+		`{"kind":"null","value":null}` +
+		strings.Repeat(`}]}`, 1026)
 
 	for _, tc := range []struct {
 		name string
@@ -43,9 +46,17 @@ func TestUnmarshalErrors(t *testing.T) {
 		{"non-string base64", []byte(`{"kind":"string","value":{"base64":123}}`)},
 		{"missing value key", []byte(`{"kind":"null"}`)},
 		{"extra node key", []byte(`{"kind":"null","value":null,"extra":1}`)},
-		{"nesting limit", []byte(deep)},
+		{"nesting limit array", []byte(deep)},
+		{"nesting limit object", []byte(deepObj)},
+		{"integer float mismatch", []byte(`{"kind":"integer","value":"1.5"}`)},
+		{"float integer mismatch", []byte(`{"kind":"float","value":"1"}`)},
+		{"negative character", []byte(`{"kind":"character","value":-1}`)},
+		{"out of range character", []byte(`{"kind":"character","value":1114112}`)},
 		{"non-array payload for array", []byte(`{"kind":"array","value":123}`)},
 		{"invalid array child", []byte(`{"kind":"array","value":[{"kind":"unknown","value":null}]}`)},
+		{"extra object field key", []byte(`{"kind":"object","value":[{"name":"a","value":{"kind":"null","value":null},"extra":1}]}`)},
+		{"empty object field name", []byte(`{"kind":"object","value":[{"name":"","value":{"kind":"null","value":null}}]}`)},
+		{"nul object field name", []byte(`{"kind":"object","value":[{"name":"\u0000","value":{"kind":"null","value":null}}]}`)},
 		{"invalid object child", []byte(`{"kind":"object","value":[{"name":"a","value":{"kind":"unknown","value":null}}]}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,9 +67,33 @@ func TestUnmarshalErrors(t *testing.T) {
 	}
 }
 
+func TestUnmarshalCharacterBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want rune
+	}{
+		{`{"kind":"character","value":0}`, 0},
+		{`{"kind":"character","value":1114111}`, 0x10ffff},
+	} {
+		v, err := Unmarshal([]byte(tc.src))
+		if err != nil || v.Kind != zon.Character || v.Char != tc.want {
+			t.Fatalf("Unmarshal(%s) = %+v, %v; want char %U", tc.src, v, err, tc.want)
+		}
+	}
+}
+
 func TestQueryErrors(t *testing.T) {
-	if _, err := CompileQuery("(1 + 2) | .a"); err == nil {
-		t.Fatal("CompileQuery accepted unsupported left side of pipe")
+	for _, bad := range []string{
+		"(1 + 2) | .a",
+		"keys(1)",
+		`split("a" | "b")`,
+		`split("\(.a)")`,
+		`split("a"?)`,
+		".[0 | 1]",
+	} {
+		if _, err := CompileQuery(bad); err == nil {
+			t.Errorf("CompileQuery(%q) succeeded, want error", bad)
+		}
 	}
 	q, err := CompileQuery(".")
 	if err != nil {
@@ -67,8 +102,53 @@ func TestQueryErrors(t *testing.T) {
 	if _, err := q.Select(zon.Value{}); err == nil {
 		t.Fatal("Select accepted invalid zon.Value")
 	}
-	if _, err := CompileQuery("keys(1)"); err == nil {
-		t.Fatal("CompileQuery accepted keys with argument")
+}
+
+func TestQueryPredicates(t *testing.T) {
+	v, err := zon.Parse([]byte(`.{ .a = 1, .b = 2, .f = 1.5, .hf = 0x1.8, .neg = -1, .arr = .{ 1, 2 }, .obj = .{ .x = 1 }, .empty = .{} }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		filter string
+		want   string
+	}{
+		{`.a != .b`, `{"kind":"bool","value":true}`},
+		{`.a != 1`, `{"kind":"bool","value":false}`},
+		{`.a < .b`, `{"kind":"bool","value":true}`},
+		{`.a < 1`, `{"kind":"bool","value":false}`},
+		{`.a <= 1`, `{"kind":"bool","value":true}`},
+		{`.b <= 1`, `{"kind":"bool","value":false}`},
+		{`.b > .a`, `{"kind":"bool","value":true}`},
+		{`.a > 1`, `{"kind":"bool","value":false}`},
+		{`.a >= 1`, `{"kind":"bool","value":true}`},
+		{`.a >= .b`, `{"kind":"bool","value":false}`},
+		{`.f == 1.5`, `{"kind":"bool","value":true}`},
+		{`.f < 2.0`, `{"kind":"bool","value":true}`},
+		{`.hf == 1.5`, `{"kind":"bool","value":true}`},
+		{`1.25`, `{"kind":"float","value":"1.25e+00"}`},
+		{`.neg == -1`, `{"kind":"bool","value":true}`},
+		{`.neg < 0`, `{"kind":"bool","value":true}`},
+		{`.arr == [1, 2]`, `{"kind":"bool","value":true}`},
+		{`.arr != [1, 3]`, `{"kind":"bool","value":true}`},
+		{`.obj == { x: 1 }`, `{"kind":"bool","value":true}`},
+		{`.obj != { x: 2 }`, `{"kind":"bool","value":true}`},
+		{`.arr | has(1)`, `{"kind":"bool","value":true}`},
+		{`.arr | has(2)`, `{"kind":"bool","value":false}`},
+		{`.empty | has("k")`, `{"kind":"bool","value":false}`},
+		{`.empty | has(0)`, `{"kind":"bool","value":false}`},
+		{`.empty | has(1.0)`, `{"kind":"bool","value":false}`},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			q, err := CompileQuery(tc.filter)
+			if err != nil {
+				t.Fatalf("CompileQuery: %v", err)
+			}
+			got, err := q.Select(v)
+			if err != nil || len(got) != 1 || string(got[0]) != tc.want {
+				t.Fatalf("Select: got %v, %v; want %s", got, err, tc.want)
+			}
+		})
 	}
 }
 

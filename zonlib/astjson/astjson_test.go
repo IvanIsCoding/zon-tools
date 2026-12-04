@@ -90,6 +90,9 @@ func TestQueryErrors(t *testing.T) {
 		`split("\(.a)")`,
 		`split("a"?)`,
 		".[0 | 1]",
+		"shl(.a | length)",
+		"bit_or(.a | length; 1)",
+		"bit_or(1; .a | length)",
 	} {
 		if _, err := CompileQuery(bad); err == nil {
 			t.Errorf("CompileQuery(%q) succeeded, want error", bad)

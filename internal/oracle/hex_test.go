@@ -35,6 +35,7 @@ pub fn main(init: std.process.Init) !void {
     var id: [4]u8 = undefined;
     std.mem.writeInt(u32, &id, @truncate(fingerprint), .little);
     try stdout.interface.print("{x}\n", .{&id});
+    try stdout.interface.print("{d}\n", .{fingerprint});
     try stdout.interface.flush();
 }
 `
@@ -48,6 +49,7 @@ pub fn main(init: std.process.Init) !void {
 	for _, args := range [][]string{
 		{".[] | hex", samples},
 		{`.dependencies["wire-format"].hash[-44:] | base64decode | .[:4] | hex`, "testdata/valid/manifests/toolbox/build.zig.zon"},
+		{`.dependencies["wire-format"].hash | bit_or(split("-")[0] | crc32 | shl(32); .[-44:] | base64decode | .[:4] | u32le)`, "testdata/valid/manifests/toolbox/build.zig.zon"},
 	} {
 		cmd := exec.Command("go", append([]string{"run", "./cmd/zonq", "-r"}, args...)...)
 		cmd.Dir = "../.."

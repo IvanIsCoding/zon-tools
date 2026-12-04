@@ -99,6 +99,13 @@ func TestSelections(t *testing.T) {
 		{`"a::b::"`, `split("::")[]`, "\"a\"\n\"b\"\n\"\"\n", false},
 		{`""`, `split("-")[]`, "", false},
 		{`"A\xff"`, `split("")[] | hex`, "\"41\"\n\"ff\"\n", false},
+		{`"123456789"`, "crc32", "3421780262\n", false},
+		{`""`, "crc32", "0\n", false},
+		{`"\xff"`, "crc32", "4278190080\n", false},
+		{`"\x01\x02\x03\xff"`, "u32le", "4278387201\n", false},
+		{"1", "shl(63) | shr(63)", "1\n", false},
+		{"18446744073709551615", "shl(1), shr(63), shl(64), shr(64)", "18446744073709551614\n1\n0\n0\n", false},
+		{"null", "bit_or(9223372036854775808; 1)", "9223372036854775809\n", false},
 		{values, ".[]", `{"kind":"enum","value":"blue"}
 {"kind":"integer","value":"900719925474099312345"}
 {"kind":"float","value":"-0x1.fp-3"}
@@ -195,6 +202,13 @@ func TestErrors(t *testing.T) {
 		{`split("-")`, "42", "split requires a string", 1},
 		{"split(1)", `"abc"`, "literal string separator", 2},
 		{".[:1]", ".blue", "cannot slice", 1},
+		{"crc32", "42", "requires a string", 1},
+		{"u32le", `"abc"`, "four bytes", 1},
+		{"shl(-1)", "1", "shl", 1},
+		{"shr(1)", "18446744073709551616", "shr", 1},
+		{"bit_or(1; true)", "null", "integer", 1},
+		{"shl", "1", "requires one shift count", 2},
+		{"bit_or(1)", "1", "requires two arguments", 2},
 		{"has", "null", "one argument", 2},
 		{"select(.x;.y)", "null", "one argument", 2},
 		{`has("x")`, ".{1}", "has", 1},

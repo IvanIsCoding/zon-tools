@@ -137,6 +137,19 @@ func logic(op gojq.Operator, left, right filter) filter {
 }
 
 func compare(op gojq.Operator, left, right filter) filter {
+	return binaryFilter(left, right, func(l, r node) (node, error) {
+		c := gojq.Compare(comparisonValue(l), comparisonValue(r))
+		match := (op == gojq.OpEq && c == 0) ||
+			(op == gojq.OpNe && c != 0) ||
+			(op == gojq.OpLt && c < 0) ||
+			(op == gojq.OpLe && c <= 0) ||
+			(op == gojq.OpGt && c > 0) ||
+			(op == gojq.OpGe && c >= 0)
+		return node{Kind: zon.Boolean, Value: match}, nil
+	})
+}
+
+func binaryFilter(left, right filter, apply func(node, node) (node, error)) filter {
 	return func(n node) iter.Seq2[node, error] {
 		return func(yield func(node, error) bool) {
 			for r, err := range right(n) {
@@ -149,14 +162,8 @@ func compare(op gojq.Operator, left, right filter) filter {
 						yield(node{}, err)
 						return
 					}
-					c := gojq.Compare(comparisonValue(l), comparisonValue(r))
-					match := (op == gojq.OpEq && c == 0) ||
-						(op == gojq.OpNe && c != 0) ||
-						(op == gojq.OpLt && c < 0) ||
-						(op == gojq.OpLe && c <= 0) ||
-						(op == gojq.OpGt && c > 0) ||
-						(op == gojq.OpGe && c >= 0)
-					if !yield(node{Kind: zon.Boolean, Value: match}, nil) {
+					result, err := apply(l, r)
+					if !yield(result, err) || err != nil {
 						return
 					}
 				}

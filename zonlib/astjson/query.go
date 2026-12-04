@@ -31,7 +31,7 @@ type objectField struct {
 // CompileQuery accepts identity, static field and array access, iteration,
 // array/object construction ([...], {...}), keys, keys_unsorted, to_entries,
 // has, select, scalar comparisons, base64decode, hex, optional suffixes (?), pipes, grouping, comma,
-// byte slices, split with a literal separator, and the boolean filters and, or, and not.
+// crc32, u32le, unsigned 64-bit shifts and bitwise OR, byte slices, split with a literal separator, and the boolean filters and, or, and not.
 func CompileQuery(src string) (*Query, error) {
 	ast, err := gojq.Parse(src)
 	if err != nil {
@@ -212,7 +212,7 @@ func compile(ast *gojq.Query) (filter, error) {
 func compileTerm(t *gojq.Term) (filter, error) {
 	switch t.Type {
 	case gojq.TermTypeIdentity:
-		return single(func(n node) (node, error) { return n, nil }), nil
+		return identity, nil
 	case gojq.TermTypeString, gojq.TermTypeNumber, gojq.TermTypeUnary, gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNull:
 		v, err := scalarLiteral(t)
 		if err != nil {
@@ -243,6 +243,28 @@ func compileTerm(t *gojq.Term) (filter, error) {
 
 func compileFunc(t *gojq.Term) (filter, error) {
 	switch t.Func.Name {
+	case "shl", "shr":
+		if len(t.Func.Args) != 1 {
+			return nil, fmt.Errorf("%s requires one shift count", t.Func.Name)
+		}
+		count, err := compile(t.Func.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		return binaryFilter(identity, count, bitOperation(t.Func.Name)), nil
+	case "bit_or":
+		if len(t.Func.Args) != 2 {
+			return nil, errors.New("bit_or requires two arguments")
+		}
+		left, err := compile(t.Func.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		right, err := compile(t.Func.Args[1])
+		if err != nil {
+			return nil, err
+		}
+		return binaryFilter(left, right, bitOperation(t.Func.Name)), nil
 	case "split":
 		if len(t.Func.Args) != 1 {
 			return nil, errors.New("split requires one literal string separator")
@@ -271,12 +293,16 @@ func compileFunc(t *gojq.Term) (filter, error) {
 	return nil, fmt.Errorf("unsupported filter: %s", t)
 }
 
+var identity = single(func(n node) (node, error) { return n, nil })
+
 var builtins = map[string]filter{
 	"not":           single(func(n node) (node, error) { return node{Kind: zon.Boolean, Value: !n.truthy()}, nil }),
 	"keys":          single(func(n node) (node, error) { return keys(n, true) }),
 	"keys_unsorted": single(func(n node) (node, error) { return keys(n, false) }),
 	"base64decode":  single(decodeBase64),
 	"hex":           single(encodeHex),
+	"crc32":         single(checksumIEEE),
+	"u32le":         single(readU32LE),
 	"to_entries":    single(toEntries),
 }
 

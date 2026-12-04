@@ -34,8 +34,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.BoolVar(&raw, "r", false, "alias for --raw-output")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: zonq [-0 | --null-output] [-e | --exit-status] [--format=zon|json|raw|plain|ident | --json | -r | --raw-output] FILTER [FILE|-]")
-		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  has(key)  select(predicate)  base64decode  hex  byte slices (.[start:end])  split("separator")  optional access (.field?  .[0]?  .[]?)  pipes (|)  comma (.name, .version)  booleans (and, or, not)`)
+		fmt.Fprintln(stderr, `Filters: .  .field  .["field-name"]  .[0]  .[]  [...]  {...}  keys  keys_unsorted  to_entries  has(key)  select(predicate)  base64decode  hex  crc32  u32le  shl(bits)  shr(bits)  bit_or(a;b)  byte slices (.[start:end])  split("separator")  optional access (.field?  .[0]?  .[]?)  pipes (|)  comma (.name, .version)  booleans (and, or, not)`)
 		fmt.Fprintln(stderr, `Example: .dependencies[] | select(has("url") and (.lazy | not)) | .url`)
+		fmt.Fprintln(stderr, "crc32 computes IEEE CRC-32 over string bytes. u32le reads four little-endian bytes. Shifts and bit_or use unsigned 64-bit integers.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
